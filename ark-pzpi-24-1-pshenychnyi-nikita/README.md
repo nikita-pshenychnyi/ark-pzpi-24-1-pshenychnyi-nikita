@@ -4,4 +4,8 @@
 
 Пшеничний Нікіта
 
+Правила оформлення програмного коду мовою Python
+
+Методи рефакторинґу програмного коду мовою Python: Rename Variable, Replace Magic Number with Symbolic Constant, Extract Method
+
 Програмна система для контролю повернення польових датчиків після експедиції

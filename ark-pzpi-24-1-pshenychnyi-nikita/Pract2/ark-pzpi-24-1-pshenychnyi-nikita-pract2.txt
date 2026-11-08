@@ -1,0 +1,447 @@
+Харківський національний університет радіоелектроніки
+
+Факультет комп’ютерних наук
+
+Катедра програмної інженерії
+
+ЗВІТ
+
+до практичного завдання № 2
+
+з дисципліни «Аналіз та рефакторинґ коду»
+
+на тему: «Методи рефакторинґу програмного коду мовою Python»
+
+Виконав
+ст. гр. ПЗПІ-24-1
+Пшеничний Нікіта
+
+Перевірив
+ст. викладач катедри ПІ
+Сокорчук Ігор Петрович
+
+Харків 2026
+
+1 Історія змін
+
+Зміни у звіті, дата та версія наведені в таблиці 1.1.
+
+Таблиця 1.1 — Історія змін звіту
+
+№ | Дата | Версія звіту | Опис змін та виправлень
+
+1 | 08.11.2026 | 0.1 | Створено розділ «Завдання»
+
+2 | 08.11.2026 | 0.2 | Створено розділ «Опис виконаної роботи», код до і після рефакторинґу та тести
+
+3 | 08.11.2026 | 1.0 | Створено слайди презентації, розділи «Висновки», «Використані джерела» та додатки
+
+2 Завдання
+
+Мета роботи: навчитися виявляти проблеми у власному програмному коді та усувати їх за допомогою методів рефакторинґу без зміни поведінки програми.
+
+Відповідно до методичних вказівок до практичних занять потрібно:
+
+– обрати три методи рефакторинґу;
+
+– навести приклад власного коду, що потребує покращення, і застосувати до нього обрані методи;
+
+– для кожного методу описати проблему, навести код до і після рефакторинґу та пояснити переваги;
+
+– підготувати презентацію доповіді (12 слайдів українською мовою з номерами слайдів у правому нижньому куті);
+
+– записати відеозапис доповіді тривалістю 7–9 хвилин та опублікувати його на YouTube з хронологічним описом;
+
+– оформити звіт, завантажити його у форматі PDF на dl.nure.ua, а у форматі TXT разом із програмним кодом — у GitHub репозиторій.
+
+Уточнена тема доповіді: «Методи рефакторинґу програмного коду мовою Python: Rename Variable, Replace Magic Number with Symbolic Constant, Extract Method».
+
+3 Опис виконаної роботи
+
+3.1 Вихідний код та його проблеми
+
+Для рефакторинґу обрано власну функцію process перевірки повернутого комплекту датчиків з проєкту лабораторних робіт (додаток В, лістинг В.1). Функція визначає відсутні модулі, обчислює відсоток комплектності та новий статус комплекту. Під час аналізу виявлено такі проблеми:
+
+– імена res, lst, n, t, m не пояснюють призначення даних;
+
+– межі температури 45 і −20 та рядки "lost", "ready" записані безпосередньо в коді («магічні» значення);
+
+– одна функція довжиною 24 рядки виконує чотири різні дії, а цикл по модулях повторюється двічі.
+
+Для усунення цих проблем обрано три методи з каталогу М. Фаулера, які також розглядаються в книзі Р. Мартіна «Чистий код»: Rename Variable, Replace Magic Number with Symbolic Constant та Extract Method. Результат рефакторинґу наведено в лістингу В.2.
+
+3.2 Метод Rename Variable (перейменування змінної)
+
+Проблема: короткі імена res, lst, n і параметр t змушують читача відстежувати весь код, щоб зрозуміти, що зберігає змінна. Під час подальших змін це призводить до помилок.
+
+Застосування: кожну змінну перейменовано відповідно до її призначення, а функцію process — на check_returned_kit:
+
+До:    def process(kit, scanned, t):
+           lst = []
+Після: def check_returned_kit(kit, scanned_uids, case_temperature_c):
+           missing_uids = [...]
+Переваги: код стає самодокументованим, коментар «# kit = {...}» більше не потрібен, а одиниця вимірювання температури видна з імені параметра.
+
+3.3 Метод Replace Magic Number with Symbolic Constant
+
+Проблема: числа 45 і −20 не пояснюють, що вони означають, а для зміни допустимого діапазону температури потрібно знайти всі місця, де вони використовуються. Так само рядки статусів можна записати з помилкою, яку не виявить інтерпретатор.
+
+Застосування: значення замінено іменованими константами на початку модуля:
+
+До:    if len(lst) == 0 and t <= 45 and t >= -20:
+Після: MIN_CASE_TEMPERATURE_C = -20
+       MAX_CASE_TEMPERATURE_C = 45
+       STATUS_LOST = "lost"
+Переваги: межі задано в одному місці та названо, зміна вимог потребує редагування одного рядка, помилка в імені константи одразу спричиняє виняток NameError.
+
+3.4 Метод Extract Method (виділення методу)
+
+Проблема: функція process одночасно визначає очікувані модулі, шукає відсутні, обчислює відсоток і обирає статус. Довгу функцію з кількома відповідальностями важко читати, тестувати окремими частинами та змінювати.
+
+Застосування: кожну дію виділено в окрему функцію з описовою назвою: active_module_uids, completeness_percent, kit_status та is_temperature_allowed. Головна функція check_returned_kit тепер лише поєднує їхні результати (лістинг В.2). Умовну конструкцію вибору статусу спрощено ранніми поверненнями.
+
+Переваги: кожна функція має одну відповідальність і документаційний рядок, усунуто повторний цикл по модулях, окремі функції можна повторно використати в бізнес-логіці лабораторної роботи № 3.
+
+3.5 Перевірка збереження поведінки
+
+Рефакторинґ не повинен змінювати поведінку коду, тому створено тест test_refactoring.py (лістинг В.3), який порівнює результати старої та нової функцій для шести випадків: повний комплект, відсутній модуль, перегрів, переохолодження, порожнє сканування та комплект без модулів. Тест запущено командою python -m pytest, результат: 6 passed. Новий код також перевірено інструментом pycodestyle — порушень правил PEP 8 не виявлено.
+
+Для автоматизації рефакторинґу можна використовувати середовища PyCharm (команди Refactor → Rename, Extract Method, Introduce Constant) та Visual Studio Code (команда Rename Symbol, клавіша F2).
+
+4 Висновки
+
+У ході роботи до власного коду перевірки повернутого комплекту датчиків застосовано три методи рефакторинґу. Метод Rename Variable зробив код самодокументованим, метод Replace Magic Number with Symbolic Constant усунув «магічні» значення, метод Extract Method розділив довгу функцію на п’ять функцій з однією відповідальністю.
+
+Збереження поведінки підтверджено автоматичним тестом: результати старої та нової версій збігаються в усіх шести випадках. Отримано навички виявлення проблем у коді та виконання рефакторинґу малими кроками під контролем тестів.
+
+5 Використані джерела
+
+1. Fowler M. Refactoring: Improving the Design of Existing Code. 2nd ed. Boston : Addison-Wesley, 2018. 448 p.
+
+2. Мартін Р. Чистий код: створення і рефакторинг за допомогою AGILE. Харків : Фабула, 2019. 416 с.
+
+3. Refactoring.Guru. URL: https://refactoring.guru/ (дата звернення: 08.11.2026).
+
+4. van Rossum G., Warsaw B., Coghlan A. PEP 8 – Style Guide for Python Code. 2001. URL: https://peps.python.org/pep-0008/ (дата звернення: 08.11.2026).
+
+5. pytest documentation. URL: https://docs.pytest.org/ (дата звернення: 08.11.2026).
+
+Додаток А
+Відеозапис
+
+Відеозапис доповіді на YouTube: {ВСТАВИТИ ПОСИЛАННЯ НА YOUTUBE}
+
+Хронологічний опис відеозапису:
+
+00:00 Вступ: тема доповіді, поняття та мета рефакторинґу
+
+01:10 Вихідний код функції перевірки повернення комплекту та його проблеми
+
+02:20 Метод Rename Variable: проблема, код до і після, переваги
+
+03:30 Метод Replace Magic Number with Symbolic Constant
+
+04:40 Метод Extract Method: код до рефакторинґу
+
+05:30 Метод Extract Method: код після рефакторинґу
+
+06:20 Перевірка збереження поведінки тестами
+
+07:10 Інструменти для рефакторинґу
+
+07:40 Висновки та використані джерела
+
+Додаток Б
+Слайди презентації
+
+Методи рефакторинґу програмного коду мовою Python
+
+Доповідь до практичного заняття № 2
+
+з дисципліни «Аналіз та рефакторинґ коду»
+
+Пшеничний Нікіта, ст. гр. ПЗПІ-24-1
+
+Харків, 2026
+
+Рисунок Б.1 — Титульний слайд
+
+Зміст
+
+– Поняття та мета рефакторинґу
+
+– Вихідний код і його проблеми
+
+– Rename Variable — перейменування змінної
+
+– Replace Magic Number with Symbolic Constant
+
+– Extract Method — виділення методу
+
+– Перевірка збереження поведінки, інструменти
+
+– Висновки та джерела
+
+Рисунок Б.2 — Зміст доповіді
+
+Що таке рефакторинґ
+
+– зміна внутрішньої структури коду без зміни поведінки
+
+– мета — читабельність, простота супроводу та розширення
+
+– виконується малими кроками
+
+– після кожного кроку запускаються тести
+
+– джерело методів — каталог М. Фаулера «Refactoring»
+
+Рисунок Б.3 — Поняття та мета рефакторинґу
+
+Вихідний код: перевірка повернення комплекту
+
+– одна довга функція process виконує чотири дії
+
+– незрозумілі імена: res, lst, n, t, m
+
+– «магічні» значення: 45, -20, "lost", "ready"
+
+– двічі повторюється цикл по модулях
+
+def process(kit, scanned, t):
+    ...
+    if len(lst) == 0 and t <= 45 and t >= -20:
+
+Рисунок Б.4 — Вихідний код та його проблеми
+
+Метод 1: Rename Variable
+
+Проблема: ім’я не пояснює призначення змінної.
+
+До
+def process(kit, scanned, t):
+    lst = []
+    n = 0
+
+Після
+def check_returned_kit(
+        kit, scanned_uids,
+        case_temperature_c):
+    missing_uids = [...]
+
+Перевага: код читається без коментарів.
+
+Рисунок Б.5 — Метод Rename Variable
+
+Метод 2: Replace Magic Number
+
+Проблема: значення 45 і -20 без пояснення, зміна — у багатьох місцях.
+
+До
+t <= 45 and t >= -20
+m["status"] != "lost"
+
+Після
+MIN_CASE_TEMPERATURE_C = -20
+MAX_CASE_TEMPERATURE_C = 45
+STATUS_LOST = "lost"
+
+Перевага: межі задано в одному місці та названо.
+
+Рисунок Б.6 — Метод Replace Magic Number with Symbolic Constant
+
+Метод 3: Extract Method — до
+
+Проблема: функція на 24 рядки змішує чотири задачі.
+
+def process(kit, scanned, t):
+    for m in kit["modules"]: ...   # відсутні модулі
+    for m in kit["modules"]: ...   # кількість модулів
+    if n > 0: res["percent"] = ... # відсоток
+    if len(lst) == 0 and ...       # новий статус
+
+Рисунок Б.7 — Метод Extract Method: код до рефакторинґу
+
+Метод 3: Extract Method — після
+
+def check_returned_kit(kit, scanned_uids, case_temperature_c):
+    expected_uids = active_module_uids(kit)
+    missing_uids = [uid for uid in expected_uids
+                    if uid not in scanned_uids]
+    return {"kit": kit["code"], "missing": missing_uids,
+            "percent": completeness_percent(...),
+            "status": kit_status(missing_uids, ...)}
+Перевага: кожна функція має одну відповідальність.
+
+Рисунок Б.8 — Метод Extract Method: код після рефакторинґу
+
+Перевірка збереження поведінки
+
+– тест порівнює результати старої та нової функцій
+
+– 6 випадків: повний, неповний, перегрів, переохолодження,
+
+– порожнє сканування, комплект без модулів
+
+def test_same_result(kit, scanned, temperature):
+    before = process(kit, scanned, temperature)
+    after = check_returned_kit(kit, scanned, temperature)
+    assert after == before        # 6 passed
+
+Рисунок Б.9 — Перевірка збереження поведінки
+
+Інструменти для рефакторинґу
+
+– PyCharm: Refactor → Rename, Extract Method, Introduce Constant
+
+– Visual Studio Code: Rename Symbol (F2), Extract Method
+
+– pytest — автоматична перевірка поведінки
+
+– pycodestyle, Pylint — контроль якості після змін
+
+– Git — окремий коміт на кожен крок рефакторинґу
+
+Рисунок Б.10 — Інструменти для рефакторинґу
+
+Висновки
+
+– Rename Variable зробив код самодокументованим
+
+– іменовані константи усунули «магічні» значення
+
+– Extract Method розділив функцію на 5 простих функцій
+
+– поведінку збережено: 6 із 6 тестів пройдено
+
+– рефакторинґ потрібно виконувати малими кроками з тестами
+
+Рисунок Б.11 — Висновки
+
+Використані джерела
+
+– Fowler M. Refactoring. 2nd ed. Addison-Wesley, 2018
+
+– Мартін Р. Чистий код. Харків : Фабула, 2019
+
+– Refactoring.Guru. refactoring.guru
+
+– PEP 8 – Style Guide for Python Code. peps.python.org
+
+– pytest documentation. docs.pytest.org
+
+Рисунок Б.12 — Використані джерела
+
+Додаток В
+Програмний код
+
+В.1 Програмний код до рефакторинґу
+
+GitHub репозиторій: https://github.com/NurePshenychnyiNikita/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Pract2/ark-pzpi-24-1-pshenychnyi-nikita-pract2/kit_return_before.py
+
+  1  def process(kit, scanned, t):
+  2      # kit = {"code": ..., "modules": [{"uid": ..., "status": ...}]}
+  3      res = {"kit": kit["code"]}
+  4      lst = []
+  5      for m in kit["modules"]:
+  6          if m["status"] != "lost":
+  7              if m["uid"] not in scanned:
+  8                  lst.append(m["uid"])
+  9      res["missing"] = lst
+ 10      n = 0
+ 11      for m in kit["modules"]:
+ 12          if m["status"] != "lost":
+ 13              n = n + 1
+ 14      if n > 0:
+ 15          res["percent"] = round((n - len(lst)) / n * 100, 1)
+ 16      else:
+ 17          res["percent"] = 100.0
+ 18      if len(lst) == 0 and t <= 45 and t >= -20:
+ 19          res["status"] = "ready"
+ 20      elif len(lst) > 0:
+ 21          res["status"] = "incomplete"
+ 22      else:
+ 23          res["status"] = "service"
+ 24      return res
+В.2 Програмний код після рефакторинґу
+
+GitHub репозиторій: https://github.com/NurePshenychnyiNikita/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Pract2/ark-pzpi-24-1-pshenychnyi-nikita-pract2/kit_return_after.py
+
+  1  """Check of a returned sensor kit after refactoring."""
+  2  MIN_CASE_TEMPERATURE_C = -20
+  3  MAX_CASE_TEMPERATURE_C = 45
+  4  STATUS_LOST = "lost"
+  5  KIT_READY = "ready"
+  6  KIT_INCOMPLETE = "incomplete"
+  7  KIT_SERVICE = "service"
+  8  
+  9  
+ 10  def check_returned_kit(kit: dict, scanned_uids: set[str],
+ 11                         case_temperature_c: float) -> dict:
+ 12      """Compare a returned kit with its plan and choose the new kit status."""
+ 13      expected_uids = active_module_uids(kit)
+ 14      missing_uids = [uid for uid in expected_uids if uid not in scanned_uids]
+ 15      return {
+ 16          "kit": kit["code"],
+ 17          "missing": missing_uids,
+ 18          "percent": completeness_percent(len(expected_uids), len(missing_uids)),
+ 19          "status": kit_status(missing_uids, case_temperature_c),
+ 20      }
+ 21  
+ 22  
+ 23  def active_module_uids(kit: dict) -> list[str]:
+ 24      """NFC tags of the modules expected in the kit (not written off)."""
+ 25      return [module["uid"] for module in kit["modules"]
+ 26              if module["status"] != STATUS_LOST]
+ 27  
+ 28  
+ 29  def completeness_percent(expected_count: int, missing_count: int) -> float:
+ 30      """Share of returned modules, in percent."""
+ 31      if expected_count == 0:
+ 32          return 100.0
+ 33      return round((expected_count - missing_count) / expected_count * 100, 1)
+ 34  
+ 35  
+ 36  def kit_status(missing_uids: list[str], case_temperature_c: float) -> str:
+ 37      """New status of the kit after the return check."""
+ 38      if missing_uids:
+ 39          return KIT_INCOMPLETE
+ 40      if is_temperature_allowed(case_temperature_c):
+ 41          return KIT_READY
+ 42      return KIT_SERVICE
+ 43  
+ 44  
+ 45  def is_temperature_allowed(case_temperature_c: float) -> bool:
+ 46      """True when the case temperature is inside the allowed range."""
+ 47      return (MIN_CASE_TEMPERATURE_C <= case_temperature_c
+ 48              <= MAX_CASE_TEMPERATURE_C)
+В.3 Тест збереження поведінки
+
+GitHub репозиторій: https://github.com/NurePshenychnyiNikita/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Pract2/ark-pzpi-24-1-pshenychnyi-nikita-pract2/test_refactoring.py
+
+  1  """Refactoring must not change behaviour: both versions give equal results."""
+  2  import pytest
+  3  
+  4  from kit_return_after import check_returned_kit
+  5  from kit_return_before import process
+  6  
+  7  KIT = {"code": "KIT-001", "modules": [
+  8      {"uid": "04A1", "status": "ok"},
+  9      {"uid": "04A2", "status": "ok"},
+ 10      {"uid": "04A3", "status": "lost"},
+ 11  ]}
+ 12  EMPTY_KIT = {"code": "KIT-002", "modules": []}
+ 13  
+ 14  
+ 15  @pytest.mark.parametrize("kit, scanned, temperature", [
+ 16      (KIT, {"04A1", "04A2"}, 21.5),     # complete kit -> ready
+ 17      (KIT, {"04A1"}, 21.5),             # module missing -> incomplete
+ 18      (KIT, {"04A1", "04A2"}, 50.0),     # overheated -> service
+ 19      (KIT, {"04A1", "04A2"}, -30.0),    # too cold -> service
+ 20      (KIT, set(), 21.5),                # nothing scanned
+ 21      (EMPTY_KIT, set(), 21.5),          # kit without modules
+ 22  ])
+ 23  def test_same_result(kit, scanned, temperature):
+ 24      before = process(kit, scanned, temperature)
+ 25      after = check_returned_kit(kit, scanned, temperature)
+ 26      assert after == before
