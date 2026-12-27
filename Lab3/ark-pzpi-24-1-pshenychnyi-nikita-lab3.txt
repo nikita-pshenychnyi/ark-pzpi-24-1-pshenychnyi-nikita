@@ -1,0 +1,885 @@
+Харківський національний університет радіоелектроніки
+
+Факультет комп’ютерних наук
+
+Катедра програмної інженерії
+
+ЗВІТ
+
+з лабораторної роботи № 3
+
+з дисципліни «Аналіз та рефакторинґ коду»
+
+на тему: «Розробка бізнес-логіки та функцій адміністрування серверної частини програмної системи»
+
+Виконав
+ст. гр. ПЗПІ-24-1
+Пшеничний Нікіта
+
+Перевірив
+асистент катедри ПІ
+Дашенков Дмитро Сергійович
+
+Харків 2026
+
+1 Історія змін
+
+Зміни у звіті, дата та версія наведені в таблиці 1.1.
+
+Таблиця 1.1 — Історія змін звіту
+
+№ | Дата | Версія звіту | Опис змін та виправлень
+
+1 | 26.11.2026 | 0.1 | Створено розділ «Завдання»
+
+2 | 26.11.2026 | 0.2 | Створено розділ «Опис виконаної роботи» та додатки Б і В
+
+3 | 26.11.2026 | 1.0 | Створено розділи «Висновки», «Використані джерела» та додаток А
+
+2 Завдання
+
+Відповідно до методичних вказівок до лабораторної роботи № 3 потрібно:
+
+– розробити бізнес-логіку серверної частини програмної системи;
+
+– розробити функції адміністрування серверної частини програмної системи;
+
+– створити програмну реалізацію бізнес-логіки та функцій адміністрування серверної частини;
+
+– перевірити роботу серверної частини системи;
+
+– завантажити створений програмний код у GitHub репозиторій у гілку main;
+
+– створити відеозапис демонстрації функціональності серверної частини, описаної в розділі 3.1 Vision & Scope, з хронологічним описом та опублікувати його на YouTube;
+
+– створити звіт, експортувати його у формат PDF для платформи dl.nure.ua та у текстовий файл з кодуванням UTF-8 для GitHub репозиторію.
+
+Звіт повинен містити опис інженерних рішень, фрагменти програмного коду бізнес-логіки (математичних методів обробки даних) та адміністрування серверної частини, UML діаграму діяльності та UML діаграму взаємодії для серверної частини.
+
+3 Опис виконаної роботи
+
+3.1 Будова бізнес-логіки та адміністрування
+
+Робота продовжує серверну частину, розроблену в лабораторній роботі № 2 (Python 3.12, FastAPI, SQLAlchemy, SQLite). Шари доступу до БД і CRUD-маршрути залишено без змін, а бізнес-логіку винесено в окремий пакет сервісів app/services, який не залежить від протоколу HTTP. Маршрути API лише перевіряють вхідні дані, викликають сервіс і перетворюють винятки на коди відповіді. Такий поділ дозволяє перевіряти бізнес-правила тестами та використовувати їх для IoT-клієнта в лабораторній роботі № 4.
+
+Додано такі модулі:
+
+– services/inventory.py — бізнес-логіка видачі комплекту та перевірки його повернення (додаток В.1);
+
+– services/analytics.py — математичні методи обробки даних: статистика повернень, статистика температури, оцінка ризику втрати модулів (додаток В.2);
+
+– services/settings.py — системні налаштування зі значеннями за замовчуванням, які зберігаються в новій таблиці settings (додаток В.3);
+
+– services/backup.py — експорт, імпорт, резервне копіювання та відновлення даних (додаток В.4);
+
+– i18n.py — локалізація повідомлень українською та англійською мовами, перетворення одиниць вимірювання та часових поясів (додаток В.5);
+
+– operations.py та admin.py — маршрути API бізнес-логіки та адміністрування (додатки В.6, В.7).
+
+3.2 Бізнес-логіка перевірки повернення комплекту
+
+Головний бізнес-процес системи — перевірка комплектності кейса після експедиції (розділ 2.2 Vision & Scope). Видача виконується запитом POST /api/operations/issue: сервер перевіряє, що комплект, експедиція та користувач існують, а комплект має статус «ready». Інакше видачу відхиляє правило бізнес-логіки з кодом 409. Після видачі комплект отримує статус «issued».
+
+Під час повернення IoT-клієнт кейса надсилає запит POST /api/operations/return/{id} зі списком зчитаних NFC-міток і температурою кейса. Послідовність дій сервера показано на UML діаграмі діяльності (рисунок Б.1), а взаємодію об’єктів серверної частини — на UML діаграмі взаємодії (рисунок Б.2). Сервер виконує такі кроки:
+
+1. Перевіряє, що видачу ще не закрито (повторне повернення відхиляється з кодом 409).
+
+2. Визначає множину очікуваних модулів E — модулі комплекту, крім раніше списаних (статус «lost»).
+
+3. Обчислює множину відсутніх модулів M = E \ S, де S — множина зчитаних міток, а також сторонні мітки S \ K, де K — усі мітки комплекту.
+
+4. Обчислює комплектність за формулою (3.1).
+
+5. Порівнює температуру кейса з допустимим діапазоном, заданим адміністратором у налаштуваннях.
+
+6. Для кожного відсутнього модуля створює запис розбіжності та позначає модуль як «lost».
+
+7. Обирає новий статус комплекту: «incomplete», якщо є відсутні модулі; «service», якщо температура поза діапазоном; інакше «ready».
+
+8. Закриває видачу, зберігаючи час в UTC, і формує пояснення мовою користувача із зазначенням відсутніх модулів, відповідальної особи та експедиції.
+
+P = (|E| − |M|) / |E| · 100 %,&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;(3.1)
+
+де P — комплектність повернення, %; |E| — кількість очікуваних модулів; |M| — кількість відсутніх модулів. Якщо |E| = 0, комплектність дорівнює 100 %.
+
+Усі зміни виконуються в одній транзакції БД, тому розбіжності, статуси модулів і статус комплекту завжди узгоджені. Приклад відповіді сервера на повернення комплекту без GPS-модуля:
+
+{"checkout_id": 1, "kit_code": "KIT-001", "expected_count": 2,
+ "returned_count": 1, "completeness_percent": 50.0,
+ "missing_modules": ["04A1B2C4"], "unknown_uids": [],
+ "temperature_allowed": true, "kit_status": "incomplete",
+ "explanation": "У комплекті KIT-001 відсутні модулі: gps (GPS-2001).
+   Відповідальний за видачу: Олена Коваль, експедиція «Сіверський Донець 2026».",
+ "returned_at_local": "2026-11-26T14:07+02:00"}
+
+3.3 Математичні методи обробки даних
+
+Модуль analytics.py реалізує три групи обчислень над даними, що зберігаються в БД.
+
+Статистика повернень (GET /api/analytics/returns) містить кількість закритих видач, частку повних повернень (видач без розбіжностей типу «missing»), середнє арифметичне та медіану тривалості повернення в годинах, а також кількість втрачених модулів. Медіану використано разом із середнім, оскільки вона стійка до окремих дуже довгих експедицій.
+
+Статистика температури кейса (GET /api/analytics/kits/{id}/temperature) обчислює за показниками IoT-клієнта кількість вимірювань, середнє, мінімум, максимум, середньоквадратичне відхилення за формулою (3.2), кількість і частку вимірювань поза допустимим діапазоном, а також тренд температури — кутовий коефіцієнт прямої методу найменших квадратів за формулою (3.3).
+
+σ = √( Σ (tᵢ − t̄)² / n ),&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;(3.2)
+
+b = Σ (hᵢ − h̄)(tᵢ − t̄) / Σ (hᵢ − h̄)²,&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;(3.3)
+
+де tᵢ — температура i-го вимірювання, °C; t̄ — середня температура; n — кількість вимірювань; hᵢ — час i-го вимірювання від першого, год; h̄ — середнє значення hᵢ; b — зміна температури, °C/год. Тренд обчислюється, якщо вимірювання охоплюють не менше однієї години, оскільки для коротшого ряду кутовий коефіцієнт не має практичного змісту. Додатний тренд попереджає про перегрівання кейса ще до виходу за межі діапазону.
+
+Оцінка ризику втрати модуля (GET /api/analytics/modules/risk) дозволяє завідувачу складу заздалегідь перевіряти модулі, які губляться найчастіше. Ризик обчислюється як частка видач, що завершилися втратою, зі згладжуванням Лапласа за формулою (3.4). Згладжування не дає модулю з однією видачею отримати ризик 0 або 100 %.
+
+r = (l + 1) / (n + 2),&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;(3.4)
+
+де r — оцінка ризику втрати; l — кількість втрат модуля; n — кількість видач комплекту, до якого належить модуль. Модулі сортуються за спаданням ризику.
+
+3.4 Функції адміністрування
+
+Функції адміністрування зібрано в маршрутизаторі /api/admin. Доступ до нього захищено залежністю require_admin: запит повинен містити заголовок X-Admin-Token зі значенням токена адміністратора, який задається змінною середовища FIELDKIT_ADMIN_TOKEN. Токен порівнюється функцією secrets.compare_digest, що унеможливлює атаку за часом відповіді. Без токена сервер повертає код 403 з локалізованим повідомленням. Перелік функцій наведено в таблиці 3.1.
+
+Таблиця 3.1 — Функції адміністрування серверної частини
+
+Метод і шлях | Призначення
+
+GET /api/admin/settings | Перегляд налаштувань: межі температури кейса, мова за замовчуванням, система одиниць, часовий пояс
+
+PUT /api/admin/settings | Зміна налаштувань із перевіркою: мінімальна температура менша за максимальну
+
+PATCH /api/admin/users/{id}/role | Керування користувачами: зміна ролі
+
+POST /api/admin/users/{id}/anonymize | Знеособлення персональних даних користувача (право на видалення за GDPR) зі збереженням історії видач
+
+GET /api/admin/export | Експорт усіх даних і налаштувань у документ JSON
+
+POST /api/admin/import | Імпорт даних і налаштувань з документа JSON в одній транзакції
+
+POST /api/admin/backups | Створення резервної копії у файлі
+
+GET /api/admin/backups | Перелік резервних копій
+
+POST /api/admin/backups/{name}/restore | Відновлення даних з резервної копії
+
+Експорт і резервні копії використовують формат JSON з номером версії формату, тому не залежать від СУБД і можуть бути відновлені після переходу на PostgreSQL. Під час імпорту таблиці очищуються в порядку від дочірніх до батьківських, а записи додаються у зворотному порядку, що зберігає цілісність зовнішніх ключів. Будь-яка помилка скасовує транзакцію, і дані залишаються незмінними. Ім’я файла під час відновлення перевіряється за переліком наявних резервних копій, що не дозволяє прочитати довільний файл сервера.
+
+Керування сертифікатами HTTPS залежить від середовища розгортання і буде налаштоване в лабораторній роботі № 5.
+
+3.5 Локалізація та інтернаціоналізація
+
+Мова відповіді визначається із заголовка Accept-Language (підтримуються українська та англійська, за замовчуванням — українська). Тексти пояснень і повідомлень про помилки зберігаються в каталогах повідомлень модуля i18n.py. Час зберігається в UTC, а в результаті повернення додатково наводиться в місцевому часовому поясі з налаштувань (Europe/Kyiv за замовчуванням). Температура може відображатися в метричній (°C) або американській (°F) системі одиниць залежно від налаштувань або параметра запиту units. Текстові дані передаються в кодуванні UTF-8.
+
+3.6 Перевірка роботи серверної частини
+
+До тестів лабораторної роботи № 2 додано функціональні тести бізнес-логіки (tests/test_business.py) та адміністрування (tests/test_admin.py). Вони перевіряють математичні функції, повне та неповне повернення, створення розбіжностей, заборону повторного закриття видачі та видачі неповного комплекту, статистику повернень і температури з переведенням у °F, ранжування модулів за ризиком, захист адміністрування токеном, налаштування, зміну ролі та знеособлення користувача, експорт та імпорт, створення та відновлення резервної копії. Результат запуску командою python -m pytest -v:
+
+tests/test_admin.py::test_admin_token_is_required PASSED
+tests/test_admin.py::test_settings PASSED
+tests/test_admin.py::test_user_role_and_anonymize PASSED
+tests/test_admin.py::test_export_and_import PASSED
+tests/test_admin.py::test_backup_and_restore PASSED
+tests/test_api.py (10 тестів лабораторної роботи № 2) PASSED
+tests/test_business.py::test_math_helpers PASSED
+tests/test_business.py::test_full_return_makes_kit_ready PASSED
+tests/test_business.py::test_missing_module_creates_discrepancy PASSED
+tests/test_business.py::test_incomplete_kit_cannot_be_issued PASSED
+tests/test_business.py::test_return_statistics PASSED
+tests/test_business.py::test_temperature_statistics_and_units PASSED
+tests/test_business.py::test_module_loss_risk PASSED
+22 passed
+Додатково сервер перевірено вручну через інтерактивну документацію /docs за сценарієм відеозапису (додаток А).
+
+4 Висновки
+
+У результаті виконання лабораторної роботи розроблено та реалізовано бізнес-логіку серверної частини: видачу комплекту з перевіркою його готовності та автоматичну перевірку комплектності під час повернення з реєстрацією розбіжностей і поясненням мовою користувача. Реалізовано математичні методи обробки даних: статистику повернень, описову статистику та тренд температури кейса методом найменших квадратів, оцінку ризику втрати модулів зі згладжуванням Лапласа.
+
+Реалізовано функції адміністрування: керування налаштуваннями та ролями користувачів, знеособлення персональних даних, експорт та імпорт даних, створення резервних копій і відновлення з них. Побудовано UML діаграми діяльності та взаємодії. Працездатність підтверджено 22 функціональними тестами.
+
+5 Використані джерела
+
+1. FastAPI : documentation. URL: https://fastapi.tiangolo.com/ (дата звернення: 26.11.2026).
+
+2. SQLAlchemy 2.0 Documentation. URL: https://docs.sqlalchemy.org/en/20/ (дата звернення: 26.11.2026).
+
+3. statistics — Mathematical statistics functions : Python 3.12 documentation. URL: https://docs.python.org/3.12/library/statistics.html (дата звернення: 26.11.2026).
+
+4. Regulation (EU) 2016/679 (General Data Protection Regulation). URL: https://eur-lex.europa.eu/eli/reg/2016/679/oj (дата звернення: 26.11.2026).
+
+5. Unified Modeling Language Specification. Version 2.5.1. Object Management Group, 2017. URL: https://www.omg.org/spec/UML/2.5.1/ (дата звернення: 26.11.2026).
+
+6. Martin R. C. Clean Code: A Handbook of Agile Software Craftsmanship. Upper Saddle River : Prentice Hall, 2008. 431 p.
+
+7. Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» / упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+
+Додаток А
+Відеозапис
+
+Відеозапис презентації результатів лабораторної роботи: {ВСТАВИТИ ПОСИЛАННЯ НА YOUTUBE}
+
+Хронологічний опис відеозапису:
+
+00:00 — Вступ, будова бізнес-логіки
+
+00:20 — Діаграми діяльності та взаємодії
+
+00:54 — Підготовка даних: користувач, експедиція, комплект, модулі
+
+01:54 — Видача комплекту
+
+02:06 — Заборона повторної видачі
+
+02:52 — Повернення з відсутнім модулем, розбіжність
+
+03:22 — Повторне закриття видачі, локалізація повідомлень
+
+03:33 — Показники температури та їх статистика
+
+04:47 — Статистика повернень, ризик втрати модулів
+
+04:58 — Адміністрування: токен і налаштування системи
+
+06:18 — Роль користувача, знеособлення даних
+
+07:11 — Експорт даних
+
+07:30 — Резервна копія та відновлення
+
+08:42 — Автоматичні тести, висновки
+
+Додаток Б
+Графічні матеріали
+
+[Рисунок наведено у PDF-версії звіту]
+
+Рисунок Б.1 — UML діаграма діяльності перевірки повернення комплекту
+
+[Рисунок наведено у PDF-версії звіту]
+
+Рисунок Б.2 — UML діаграма взаємодії (послідовності) серверної частини під час повернення комплекту
+
+Додаток В
+Програмний код
+
+В.1 Бізнес-логіка видачі та перевірки повернення комплекту
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/services/inventory.py
+
+  1  """Business logic of issuing a kit and checking it on return (reconciliation)."""
+  2  from dataclasses import dataclass
+  3  
+  4  from sqlalchemy.orm import Session
+  5  
+  6  from .. import i18n
+  7  from ..crud import EntityNotFoundError, Repository
+  8  from ..models import Checkout, Discrepancy, Expedition, Kit, Module, User, utc_now
+  9  from .settings import read_settings, temperature_range
+ 10  
+ 11  KIT_READY = "ready"
+ 12  KIT_ISSUED = "issued"
+ 13  KIT_INCOMPLETE = "incomplete"
+ 14  KIT_SERVICE = "service"
+ 15  MODULE_LOST = "lost"
+ 16  
+ 17  
+ 18  class BusinessRuleError(Exception):
+ 19      """Raised when an operation breaks a business rule (HTTP 409)."""
+ 20  
+ 21  
+ 22  @dataclass
+ 23  class ReturnReport:
+ 24      """Result of the kit return check."""
+ 25      checkout_id: int
+ 26      kit_code: str
+ 27      expected_count: int
+ 28      returned_count: int
+ 29      completeness_percent: float
+ 30      missing_modules: list[str]
+ 31      unknown_uids: list[str]
+ 32      temperature_allowed: bool
+ 33      kit_status: str
+ 34      explanation: str
+ 35      returned_at_local: str
+ 36  
+ 37  
+ 38  def completeness_percent(expected_count: int, missing_count: int) -> float:
+ 39      """Share of returned modules in percent, rounded to 0.1."""
+ 40      if expected_count == 0:
+ 41          return 100.0
+ 42      return round((expected_count - missing_count) / expected_count * 100, 1)
+ 43  
+ 44  
+ 45  def choose_kit_status(missing_count: int, temperature_allowed: bool) -> str:
+ 46      """New kit status: incomplete has priority over service, otherwise ready."""
+ 47      if missing_count:
+ 48          return KIT_INCOMPLETE
+ 49      return KIT_READY if temperature_allowed else KIT_SERVICE
+ 50  
+ 51  
+ 52  def issue_kit(db: Session, kit_id: int, expedition_id: int, user_id: int,
+ 53                locale: str) -> Checkout:
+ 54      """Issue a ready kit to a person: create a checkout and mark the kit as issued."""
+ 55      kit = Repository(Kit).get(db, kit_id)
+ 56      Repository(Expedition).get(db, expedition_id)
+ 57      Repository(User).get(db, user_id)
+ 58      if kit.status != KIT_READY:
+ 59          raise BusinessRuleError(i18n.translate(
+ 60              "kit_not_ready", locale, code=kit.code, status=kit.status))
+ 61      checkout = Checkout(kit_id=kit_id, expedition_id=expedition_id, user_id=user_id)
+ 62      kit.status = KIT_ISSUED
+ 63      db.add(checkout)
+ 64      db.commit()
+ 65      db.refresh(checkout)
+ 66      return checkout
+ 67  
+ 68  
+ 69  def return_kit(db: Session, checkout_id: int, scanned_uids: list[str],
+ 70                 case_temperature_c: float, locale: str) -> ReturnReport:
+ 71      """Compare scanned NFC tags with the kit plan, record discrepancies, close the checkout."""
+ 72      checkout = Repository(Checkout).get(db, checkout_id)
+ 73      if checkout.returned_at is not None:
+ 74          raise BusinessRuleError(i18n.translate(
+ 75              "already_returned", locale, checkout_id=checkout_id))
+ 76      kit = db.get(Kit, checkout.kit_id)
+ 77      expected = [module for module in kit.modules if module.status != MODULE_LOST]
+ 78      scanned = set(scanned_uids)
+ 79      missing = [module for module in expected if module.nfc_uid not in scanned]
+ 80      unknown_uids = sorted(scanned - {module.nfc_uid for module in kit.modules})
+ 81  
+ 82      min_c, max_c = temperature_range(db)
+ 83      temperature_allowed = min_c <= case_temperature_c <= max_c
+ 84      for module in missing:
+ 85          module.status = MODULE_LOST
+ 86          db.add(Discrepancy(checkout_id=checkout.id, module_id=module.id, kind="missing",
+ 87                             note=f"{module.module_type} {module.serial_number}"))
+ 88      kit.status = choose_kit_status(len(missing), temperature_allowed)
+ 89      checkout.returned_at = utc_now()
+ 90      db.commit()
+ 91  
+ 92      settings = read_settings(db)
+ 93      percent = completeness_percent(len(expected), len(missing))
+ 94      return ReturnReport(
+ 95          checkout_id=checkout.id,
+ 96          kit_code=kit.code,
+ 97          expected_count=len(expected),
+ 98          returned_count=len(expected) - len(missing),
+ 99          completeness_percent=percent,
+100          missing_modules=[module.nfc_uid for module in missing],
+101          unknown_uids=unknown_uids,
+102          temperature_allowed=temperature_allowed,
+103          kit_status=kit.status,
+104          explanation=explain(db, checkout, kit, missing, percent, case_temperature_c,
+105                              temperature_allowed, locale, settings["units"]),
+106          returned_at_local=i18n.to_local_time(checkout.returned_at, settings["time_zone"]),
+107      )
+108  
+109  
+110  def explain(db: Session, checkout: Checkout, kit: Kit, missing: list[Module],
+111              percent: float, case_temperature_c: float, temperature_allowed: bool,
+112              locale: str, units: str) -> str:
+113      """Human-readable explanation of the return result in the user's language."""
+114      if missing:
+115          person = db.get(User, checkout.user_id)
+116          expedition = db.get(Expedition, checkout.expedition_id)
+117          modules = ", ".join(f"{m.module_type} ({m.serial_number})" for m in missing)
+118          text = i18n.translate("kit_missing", locale, code=kit.code, modules=modules,
+119                                person=person.full_name, expedition=expedition.name)
+120      else:
+121          text = i18n.translate("kit_complete", locale, code=kit.code, percent=percent)
+122      if not temperature_allowed:
+123          temperature = i18n.format_temperature(case_temperature_c, units)
+124          text += " " + i18n.translate("temperature_bad", locale, temperature=temperature)
+125      return text
+126  
+127  
+128  __all__ = ["BusinessRuleError", "EntityNotFoundError", "ReturnReport", "issue_kit",
+129             "return_kit"]
+В.2 Математичні методи обробки даних
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/services/analytics.py
+
+  1  """Mathematical processing of stored data: return statistics, temperature, loss risk."""
+  2  import statistics
+  3  from collections import Counter
+  4  from datetime import datetime, timezone
+  5  
+  6  from sqlalchemy import select
+  7  from sqlalchemy.orm import Session
+  8  
+  9  from .. import i18n
+ 10  from ..crud import Repository
+ 11  from ..models import Checkout, Discrepancy, Kit, Module, SensorReading
+ 12  from .settings import read_settings, temperature_range
+ 13  
+ 14  SECONDS_PER_HOUR = 3600
+ 15  MIN_TREND_SPAN_HOURS = 1  # a shorter series gives a meaningless slope
+ 16  
+ 17  
+ 18  def return_statistics(db: Session) -> dict:
+ 19      """Share of full returns, mean and median return time, number of lost modules."""
+ 20      closed = list(db.scalars(select(Checkout).where(Checkout.returned_at.is_not(None))))
+ 21      with_losses = {row.checkout_id for row in db.scalars(
+ 22          select(Discrepancy).where(Discrepancy.kind == "missing"))}
+ 23      durations = [hours_between(c.issued_at, c.returned_at) for c in closed]
+ 24      full_returns = sum(1 for c in closed if c.id not in with_losses)
+ 25      lost_modules = db.query(Discrepancy).filter(Discrepancy.kind == "missing").count()
+ 26      return {
+ 27          "closed_checkouts": len(closed),
+ 28          "full_return_rate_percent": percent(full_returns, len(closed)),
+ 29          "mean_return_hours": round(statistics.fmean(durations), 2) if durations else None,
+ 30          "median_return_hours": round(statistics.median(durations), 2) if durations else None,
+ 31          "lost_modules": lost_modules,
+ 32      }
+ 33  
+ 34  
+ 35  def temperature_statistics(db: Session, kit_id: int, units: str | None = None) -> dict:
+ 36      """Descriptive statistics and linear trend of the case temperature of one kit."""
+ 37      Repository(Kit).get(db, kit_id)
+ 38      readings = list(db.scalars(select(SensorReading).where(SensorReading.kit_id == kit_id)
+ 39                                 .order_by(SensorReading.recorded_at)))
+ 40      units = units or read_settings(db)["units"]
+ 41      values = [r.temperature_c for r in readings]
+ 42      if not values:
+ 43          return {"kit_id": kit_id, "count": 0, "units": units}
+ 44      min_c, max_c = temperature_range(db)
+ 45      out_of_range = sum(1 for value in values if not min_c <= value <= max_c)
+ 46      hours = [hours_between(readings[0].recorded_at, r.recorded_at) for r in readings]
+ 47      convert = i18n.celsius_to_fahrenheit if units == "imperial" else lambda v: round(v, 1)
+ 48      return {
+ 49          "kit_id": kit_id,
+ 50          "count": len(values),
+ 51          "units": units,
+ 52          "mean": convert(statistics.fmean(values)),
+ 53          "min": convert(min(values)),
+ 54          "max": convert(max(values)),
+ 55          "std_dev_c": round(statistics.pstdev(values), 2),
+ 56          "out_of_range": out_of_range,
+ 57          "out_of_range_percent": percent(out_of_range, len(values)),
+ 58          "trend_c_per_hour": (linear_trend(hours, values)
+ 59                               if hours[-1] >= MIN_TREND_SPAN_HOURS else None),
+ 60      }
+ 61  
+ 62  
+ 63  def module_loss_risk(db: Session, top: int = 10) -> list[dict]:
+ 64      """Loss risk of each module: Laplace-smoothed share of issues that ended in loss."""
+ 65      issues = Counter()
+ 66      for checkout in db.scalars(select(Checkout)):
+ 67          for module in db.get(Kit, checkout.kit_id).modules:
+ 68              issues[module.id] += 1
+ 69      losses = Counter(row.module_id for row in db.scalars(
+ 70          select(Discrepancy).where(Discrepancy.kind == "missing")))
+ 71      ranking = []
+ 72      for module in db.scalars(select(Module)):
+ 73          risk = (losses[module.id] + 1) / (issues[module.id] + 2)
+ 74          ranking.append({"module_id": module.id, "nfc_uid": module.nfc_uid,
+ 75                          "issues": issues[module.id], "losses": losses[module.id],
+ 76                          "risk": round(risk, 3)})
+ 77      ranking.sort(key=lambda item: (-item["risk"], item["module_id"]))
+ 78      return ranking[:top]
+ 79  
+ 80  
+ 81  def linear_trend(x_values: list[float], y_values: list[float]) -> float:
+ 82      """Slope of the least squares line y = a + b*x (0 when x does not vary)."""
+ 83      if len(x_values) < 2:
+ 84          return 0.0
+ 85      mean_x, mean_y = statistics.fmean(x_values), statistics.fmean(y_values)
+ 86      spread = sum((x - mean_x) ** 2 for x in x_values)
+ 87      if spread == 0:
+ 88          return 0.0
+ 89      covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(x_values, y_values))
+ 90      return round(covariance / spread, 3)
+ 91  
+ 92  
+ 93  def hours_between(start: datetime, end: datetime) -> float:
+ 94      """Duration between two timestamps in hours (SQLite returns them without zone)."""
+ 95      return (as_utc(end) - as_utc(start)).total_seconds() / SECONDS_PER_HOUR
+ 96  
+ 97  
+ 98  def as_utc(moment: datetime) -> datetime:
+ 99      """Treat a timestamp without zone as UTC (all timestamps are stored in UTC)."""
+100      return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+101  
+102  
+103  def percent(part: int, whole: int) -> float:
+104      """Part of a whole in percent, rounded to 0.1 (0 for an empty whole)."""
+105      return round(part / whole * 100, 1) if whole else 0.0
+В.3 Системні налаштування
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/services/settings.py
+
+  1  """System settings with default values; stored in the 'settings' table."""
+  2  from sqlalchemy.orm import Session
+  3  
+  4  from ..models import Setting
+  5  
+  6  DEFAULT_SETTINGS = {
+  7      "min_case_temperature_c": "-20",
+  8      "max_case_temperature_c": "45",
+  9      "default_locale": "uk",
+ 10      "units": "metric",
+ 11      "time_zone": "Europe/Kyiv",
+ 12  }
+ 13  
+ 14  
+ 15  def read_settings(db: Session) -> dict[str, str]:
+ 16      """All settings: stored values override the defaults."""
+ 17      settings = dict(DEFAULT_SETTINGS)
+ 18      settings.update({row.key: row.value for row in db.query(Setting).all()})
+ 19      return settings
+ 20  
+ 21  
+ 22  def write_settings(db: Session, changes: dict[str, str]) -> dict[str, str]:
+ 23      """Save changed settings and return the full set."""
+ 24      for key, value in changes.items():
+ 25          db.merge(Setting(key=key, value=str(value)))
+ 26      db.commit()
+ 27      return read_settings(db)
+ 28  
+ 29  
+ 30  def temperature_range(db: Session) -> tuple[float, float]:
+ 31      """Allowed case temperature range in degrees Celsius."""
+ 32      settings = read_settings(db)
+ 33      return (float(settings["min_case_temperature_c"]),
+ 34              float(settings["max_case_temperature_c"]))
+В.4 Експорт, імпорт і резервне копіювання даних
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/services/backup.py
+
+  1  """Administration of data: export, import, backup copies and restore (JSON format)."""
+  2  import json
+  3  import os
+  4  from datetime import date, datetime
+  5  from pathlib import Path
+  6  
+  7  from sqlalchemy import Date, DateTime, delete, select
+  8  from sqlalchemy.orm import Session
+  9  
+ 10  from ..models import (Checkout, Discrepancy, Expedition, Kit, Module, SensorReading,
+ 11                        Setting, User, utc_now)
+ 12  
+ 13  FORMAT_VERSION = 1
+ 14  BACKUP_DIR = Path(os.getenv("FIELDKIT_BACKUP_DIR", "./backups"))
+ 15  # Parent tables first: this order keeps foreign keys valid during import.
+ 16  TABLES = [Setting, User, Expedition, Kit, Module, Checkout, Discrepancy, SensorReading]
+ 17  
+ 18  
+ 19  class BackupError(Exception):
+ 20      """Raised for a wrong backup name or an incompatible export file."""
+ 21  
+ 22  
+ 23  def export_data(db: Session) -> dict:
+ 24      """All data and settings of the system as one JSON-compatible document."""
+ 25      return {
+ 26          "format_version": FORMAT_VERSION,
+ 27          "exported_at": utc_now().isoformat(),
+ 28          "tables": {model.__tablename__: [row_to_dict(row) for row in db.scalars(select(model))]
+ 29                     for model in TABLES},
+ 30      }
+ 31  
+ 32  
+ 33  def import_data(db: Session, document: dict) -> dict[str, int]:
+ 34      """Replace all data with the content of an export document (one transaction)."""
+ 35      if document.get("format_version") != FORMAT_VERSION:
+ 36          raise BackupError("unsupported format_version")
+ 37      tables = document.get("tables", {})
+ 38      counts = {}
+ 39      try:
+ 40          for model in reversed(TABLES):
+ 41              db.execute(delete(model))
+ 42          for model in TABLES:
+ 43              rows = tables.get(model.__tablename__, [])
+ 44              db.add_all(model(**dict_to_row(model, row)) for row in rows)
+ 45              db.flush()
+ 46              counts[model.__tablename__] = len(rows)
+ 47          db.commit()
+ 48      except Exception as error:
+ 49          db.rollback()
+ 50          raise BackupError(f"import failed: {error}") from error
+ 51      return counts
+ 52  
+ 53  
+ 54  def create_backup(db: Session) -> str:
+ 55      """Write the export document to a new file in the backup directory."""
+ 56      BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+ 57      name = "backup-" + utc_now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
+ 58      (BACKUP_DIR / name).write_text(json.dumps(export_data(db), ensure_ascii=False, indent=1),
+ 59                                     encoding="utf-8")
+ 60      return name
+ 61  
+ 62  
+ 63  def list_backups() -> list[str]:
+ 64      """Names of the existing backup files, newest first."""
+ 65      if not BACKUP_DIR.exists():
+ 66          return []
+ 67      return sorted((path.name for path in BACKUP_DIR.glob("backup-*.json")), reverse=True)
+ 68  
+ 69  
+ 70  def restore_backup(db: Session, name: str) -> dict[str, int]:
+ 71      """Import data from a backup file chosen by name."""
+ 72      if name not in list_backups():
+ 73          raise BackupError(f"backup {name} not found")
+ 74      document = json.loads((BACKUP_DIR / name).read_text(encoding="utf-8"))
+ 75      return import_data(db, document)
+ 76  
+ 77  
+ 78  def row_to_dict(row) -> dict:
+ 79      """ORM object -> dict; dates and times are written in ISO 8601."""
+ 80      result = {}
+ 81      for column in row.__table__.columns:
+ 82          value = getattr(row, column.key)
+ 83          result[column.key] = value.isoformat() if isinstance(value, (date, datetime)) else value
+ 84      return result
+ 85  
+ 86  
+ 87  def dict_to_row(model, data: dict) -> dict:
+ 88      """Dict from an export file -> ORM constructor arguments; ISO strings become dates."""
+ 89      values = {}
+ 90      for column in model.__table__.columns:
+ 91          if column.key not in data:
+ 92              continue
+ 93          value = data[column.key]
+ 94          if value is not None and isinstance(column.type, DateTime):
+ 95              value = datetime.fromisoformat(value)
+ 96          elif value is not None and isinstance(column.type, Date):
+ 97              value = date.fromisoformat(value)
+ 98          values[column.key] = value
+ 99      return values
+В.5 Локалізація та інтернаціоналізація
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/i18n.py
+
+  1  """Localization (uk/en) and internationalization helpers: units and time zones."""
+  2  from datetime import datetime, timezone
+  3  from zoneinfo import ZoneInfo
+  4  
+  5  SUPPORTED_LOCALES = ("uk", "en")
+  6  DEFAULT_LOCALE = "uk"
+  7  
+  8  MESSAGES = {
+  9      "uk": {
+ 10          "kit_complete": "Комплект {code} повернуто повністю ({percent}%).",
+ 11          "kit_missing": "У комплекті {code} відсутні модулі: {modules}. "
+ 12                         "Відповідальний за видачу: {person}, експедиція «{expedition}».",
+ 13          "temperature_bad": "Температура кейса {temperature} поза допустимим діапазоном.",
+ 14          "kit_not_ready": "Комплект {code} не можна видати: статус «{status}».",
+ 15          "already_returned": "Видачу {checkout_id} вже закрито.",
+ 16          "forbidden": "Потрібен токен адміністратора.",
+ 17      },
+ 18      "en": {
+ 19          "kit_complete": "Kit {code} has been returned in full ({percent}%).",
+ 20          "kit_missing": "Kit {code} is missing modules: {modules}. "
+ 21                         "Issued to: {person}, expedition \"{expedition}\".",
+ 22          "temperature_bad": "Case temperature {temperature} is out of the allowed range.",
+ 23          "kit_not_ready": "Kit {code} cannot be issued: status \"{status}\".",
+ 24          "already_returned": "Checkout {checkout_id} is already closed.",
+ 25          "forbidden": "Administrator token is required.",
+ 26      },
+ 27  }
+ 28  
+ 29  
+ 30  def pick_locale(accept_language: str | None) -> str:
+ 31      """Choose a supported locale from the Accept-Language header (e.g. 'en-US,en;q=0.9')."""
+ 32      for part in (accept_language or "").split(","):
+ 33          language = part.split(";")[0].strip().lower()[:2]
+ 34          if language in SUPPORTED_LOCALES:
+ 35              return language
+ 36      return DEFAULT_LOCALE
+ 37  
+ 38  
+ 39  def translate(key: str, locale: str, **values) -> str:
+ 40      """Localized message by key; falls back to the default locale."""
+ 41      catalog = MESSAGES.get(locale, MESSAGES[DEFAULT_LOCALE])
+ 42      return catalog[key].format(**values)
+ 43  
+ 44  
+ 45  def celsius_to_fahrenheit(temperature_c: float) -> float:
+ 46      """Convert a temperature from the metric to the US customary system."""
+ 47      return round(temperature_c * 9 / 5 + 32, 1)
+ 48  
+ 49  
+ 50  def format_temperature(temperature_c: float, units: str) -> str:
+ 51      """Temperature with its unit sign: metric (°C) or imperial (°F)."""
+ 52      if units == "imperial":
+ 53          return f"{celsius_to_fahrenheit(temperature_c)} °F"
+ 54      return f"{round(temperature_c, 1)} °C"
+ 55  
+ 56  
+ 57  def to_local_time(moment: datetime, time_zone: str) -> str:
+ 58      """Convert a UTC timestamp to local time of the given IANA time zone (ISO 8601)."""
+ 59      if moment.tzinfo is None:
+ 60          moment = moment.replace(tzinfo=timezone.utc)
+ 61      return moment.astimezone(ZoneInfo(time_zone)).isoformat(timespec="minutes")
+В.6 Маршрути API бізнес-логіки
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/operations.py
+
+  1  """Business logic API: kit issue and return check, statistics (Lab 3)."""
+  2  from typing import Literal
+  3  
+  4  from fastapi import APIRouter, Depends, Header, HTTPException, status
+  5  from sqlalchemy.orm import Session
+  6  
+  7  from . import i18n, schemas
+  8  from .crud import EntityNotFoundError
+  9  from .database import get_db
+ 10  from .services import analytics, inventory
+ 11  
+ 12  router = APIRouter(prefix="/api", tags=["business logic"])
+ 13  
+ 14  
+ 15  def request_locale(accept_language: str | None = Header(default=None)) -> str:
+ 16      """Response language from the Accept-Language header (uk by default)."""
+ 17      return i18n.pick_locale(accept_language)
+ 18  
+ 19  
+ 20  def run(action):
+ 21      """Map business exceptions to HTTP status codes."""
+ 22      try:
+ 23          return action()
+ 24      except EntityNotFoundError as error:
+ 25          raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+ 26      except inventory.BusinessRuleError as error:
+ 27          raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+ 28  
+ 29  
+ 30  @router.post("/operations/issue", response_model=schemas.CheckoutRead,
+ 31               status_code=status.HTTP_201_CREATED)
+ 32  def issue_kit(data: schemas.IssueRequest, db: Session = Depends(get_db),
+ 33                locale: str = Depends(request_locale)):
+ 34      """Issue a ready kit to an expedition member."""
+ 35      return run(lambda: inventory.issue_kit(db, data.kit_id, data.expedition_id,
+ 36                                             data.user_id, locale))
+ 37  
+ 38  
+ 39  @router.post("/operations/return/{checkout_id}", response_model=schemas.ReturnResult)
+ 40  def return_kit(checkout_id: int, data: schemas.ReturnRequest,
+ 41                 db: Session = Depends(get_db), locale: str = Depends(request_locale)):
+ 42      """Return check: compare NFC tags read by the IoT case with the kit plan."""
+ 43      return run(lambda: inventory.return_kit(db, checkout_id, data.scanned_uids,
+ 44                                              data.case_temperature_c, locale))
+ 45  
+ 46  
+ 47  @router.get("/analytics/returns")
+ 48  def return_statistics(db: Session = Depends(get_db)):
+ 49      """Share of full returns, mean and median return time, lost modules."""
+ 50      return analytics.return_statistics(db)
+ 51  
+ 52  
+ 53  @router.get("/analytics/kits/{kit_id}/temperature")
+ 54  def temperature_statistics(kit_id: int,
+ 55                             units: Literal["metric", "imperial"] | None = None,
+ 56                             db: Session = Depends(get_db)):
+ 57      """Statistics and trend of the case temperature of a kit."""
+ 58      return run(lambda: analytics.temperature_statistics(db, kit_id, units))
+ 59  
+ 60  
+ 61  @router.get("/analytics/modules/risk")
+ 62  def module_loss_risk(top: int = 10, db: Session = Depends(get_db)):
+ 63      """Modules ranked by estimated loss risk."""
+ 64      return analytics.module_loss_risk(db, top)
+В.7 Маршрути API адміністрування
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab3/ark-pzpi-24-1-pshenychnyi-nikita-lab3/app/admin.py
+
+  1  """Administration API (Lab 3): settings, users, export/import, backups."""
+  2  import os
+  3  import secrets
+  4  
+  5  from fastapi import APIRouter, Depends, Header, HTTPException, status
+  6  from sqlalchemy.orm import Session
+  7  
+  8  from . import i18n, models, schemas
+  9  from .crud import EntityNotFoundError, Repository
+ 10  from .database import get_db
+ 11  from .services import backup
+ 12  from .services.settings import read_settings, write_settings
+ 13  
+ 14  
+ 15  def require_admin(x_admin_token: str | None = Header(default=None),
+ 16                    accept_language: str | None = Header(default=None)) -> None:
+ 17      """Allow the request only with the administrator token (constant-time check)."""
+ 18      expected = os.getenv("FIELDKIT_ADMIN_TOKEN", "admin-dev-token")
+ 19      if not x_admin_token or not secrets.compare_digest(x_admin_token, expected):
+ 20          locale = i18n.pick_locale(accept_language)
+ 21          raise HTTPException(status.HTTP_403_FORBIDDEN,
+ 22                              i18n.translate("forbidden", locale))
+ 23  
+ 24  
+ 25  router = APIRouter(prefix="/api/admin", tags=["administration"],
+ 26                     dependencies=[Depends(require_admin)])
+ 27  
+ 28  
+ 29  def run(action):
+ 30      """Map service exceptions to HTTP status codes."""
+ 31      try:
+ 32          return action()
+ 33      except EntityNotFoundError as error:
+ 34          raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+ 35      except backup.BackupError as error:
+ 36          raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from error
+ 37  
+ 38  
+ 39  @router.get("/settings")
+ 40  def get_settings(db: Session = Depends(get_db)):
+ 41      """Current system settings."""
+ 42      return read_settings(db)
+ 43  
+ 44  
+ 45  @router.put("/settings")
+ 46  def update_settings(data: schemas.SettingsUpdate, db: Session = Depends(get_db)):
+ 47      """Change settings: temperature range, default language, units, time zone."""
+ 48      changes = {key: str(value)
+ 49                 for key, value in data.model_dump(exclude_none=True).items()}
+ 50      merged = {**read_settings(db), **changes}
+ 51      if (float(merged["min_case_temperature_c"])
+ 52              >= float(merged["max_case_temperature_c"])):
+ 53          raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+ 54                              "min_case_temperature_c must be less than "
+ 55                              "max_case_temperature_c")
+ 56      return write_settings(db, changes)
+ 57  
+ 58  
+ 59  @router.patch("/users/{user_id}/role", response_model=schemas.UserRead)
+ 60  def change_role(user_id: int, data: schemas.RoleUpdate,
+ 61                  db: Session = Depends(get_db)):
+ 62      """Grant a user another role."""
+ 63      return run(lambda: Repository(models.User).update(db, user_id, data))
+ 64  
+ 65  
+ 66  @router.post("/users/{user_id}/anonymize", response_model=schemas.UserRead)
+ 67  def anonymize_user(user_id: int, db: Session = Depends(get_db)):
+ 68      """GDPR right to erasure: replace personal data, keep the checkout history."""
+ 69      def action():
+ 70          user = Repository(models.User).get(db, user_id)
+ 71          user.full_name = f"Anonymized user {user.id}"
+ 72          user.email = f"deleted-{user.id}@anonymized.example.com"
+ 73          db.commit()
+ 74          db.refresh(user)
+ 75          return user
+ 76      return run(action)
+ 77  
+ 78  
+ 79  @router.get("/export")
+ 80  def export_data(db: Session = Depends(get_db)):
+ 81      """All data and settings as one JSON document."""
+ 82      return backup.export_data(db)
+ 83  
+ 84  
+ 85  @router.post("/import")
+ 86  def import_data(document: dict, db: Session = Depends(get_db)):
+ 87      """Replace all data with an exported JSON document."""
+ 88      return run(lambda: backup.import_data(db, document))
+ 89  
+ 90  
+ 91  @router.post("/backups", status_code=status.HTTP_201_CREATED)
+ 92  def create_backup(db: Session = Depends(get_db)):
+ 93      """Create a backup copy of data and settings."""
+ 94      return {"name": backup.create_backup(db)}
+ 95  
+ 96  
+ 97  @router.get("/backups")
+ 98  def list_backups():
+ 99      """Existing backup copies, newest first."""
+100      return backup.list_backups()
+101  
+102  
+103  @router.post("/backups/{name}/restore")
+104  def restore_backup(name: str, db: Session = Depends(get_db)):
+105      """Restore data and settings from a backup copy."""
+106      return run(lambda: backup.restore_backup(db, name))

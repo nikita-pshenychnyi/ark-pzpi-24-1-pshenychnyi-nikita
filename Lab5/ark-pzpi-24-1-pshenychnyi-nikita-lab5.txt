@@ -1,0 +1,890 @@
+Харківський національний університет радіоелектроніки
+
+Факультет комп’ютерних наук
+
+Катедра програмної інженерії
+
+ЗВІТ
+
+з лабораторної роботи № 5
+
+з дисципліни «Аналіз та рефакторинґ коду»
+
+на тему: «Розгортання програмної системи та демонстрація її роботи»
+
+Виконав
+ст. гр. ПЗПІ-24-1
+Пшеничний Нікіта
+
+Перевірив
+асистент катедри ПІ
+Дашенков Дмитро Сергійович
+
+Харків 2026
+
+1 Історія змін
+
+Зміни у звіті, дата та версія наведені в таблиці 1.1.
+
+Таблиця 1.1 — Історія змін звіту
+
+№ | Дата | Версія звіту | Опис змін та виправлень
+
+1 | 17.12.2026 | 0.1 | Створено розділ «Завдання»
+
+2 | 17.12.2026 | 0.2 | Створено розділ «Опис виконаної роботи» та додатки Б і В
+
+3 | 17.12.2026 | 1.0 | Створено розділи «Висновки», «Використані джерела» та додаток А
+
+2 Завдання
+
+Відповідно до методичних вказівок до лабораторної роботи № 5 потрібно:
+
+– розгорнути реалізовану програмну систему;
+
+– перевірити та налаштувати роботу розгорнутої програмної системи;
+
+– продемонструвати функціональність програмної системи, описану в розділі 2.2 Vision & Scope;
+
+– створити відеозапис демонстрації функціональності з хронологічним описом та опублікувати його на YouTube;
+
+– створити звіт, експортувати його у формат PDF для платформи dl.nure.ua та у текстовий файл з кодуванням UTF-8 для GitHub репозиторію.
+
+Відеозапис повинен містити демонстрацію реалізованої бізнес-логіки, функцій адміністрування серверної частини та бізнес-логіки, функцій налаштування IoT клієнта та взаємодії IoT клієнта і сервера.
+
+3 Опис виконаної роботи
+
+3.1 Архітектура розгорнутої системи
+
+Програмну систему розгорнуто на одному комп’ютері під керуванням Windows, що відповідає межам проєкту в поточному семестрі: серверна частина та IoT клієнт. Склад розгорнутої системи показано на UML діаграмі розгортання (рисунок Б.1):
+
+– серверна частина (FastAPI, вебсервер Uvicorn) приймає запити за протоколом HTTPS на порту 8443 на всіх мережевих інтерфейсах, щоб до неї міг під’єднатися пристрій ESP32 у локальній мережі;
+
+– СУБД PostgreSQL 18 працює як окремий кластер на порту 5433 і приймає з’єднання лише з адреси 127.0.0.1; системна служба PostgreSQL комп’ютера не змінюється;
+
+– IoT клієнт кейса працює в режимі емуляції апаратної частини на тому самому комп’ютері та звертається до сервера за HTTPS з перевіркою сертифіката;
+
+– адміністратор працює з системою через інтерактивну документацію API (Swagger UI) у браузері.
+
+На етапі розробки використовувалася СУБД SQLite. Завдяки ORM SQLAlchemy перехід на PostgreSQL виконано лише зміною рядка підключення у змінній середовища FIELDKIT_DB_URL та встановленням драйвера psycopg.
+
+3.2 Процедура розгортання
+
+Розгортання автоматизовано сценарієм fieldkit_deploy.py (додаток В.1) і командними файлами, наведеними в таблиці 3.1. Усі кроки можна виконувати повторно: наявні секрети, кластер, база даних і сертифікат не перезаписуються.
+
+Таблиця 3.1 — Командні файли розгортання
+
+Файл | Дія
+
+deploy.bat | Встановлення залежностей; генерація секретів у файлі .env; створення кластера PostgreSQL і бази даних fieldkit; створення сертифіката TLS; налаштування IoT клієнта
+
+start.bat | Запуск PostgreSQL і HTTPS-сервера
+
+check.bat | Перевірка розгорнутої системи
+
+device.bat | Запуск IoT клієнта, налаштованого на розгорнутий сервер
+
+stop.bat | Зупинка PostgreSQL
+
+Команда setup виконує такі кроки:
+
+1. Генерує криптографічно стійкі випадкові значення (модуль secrets) пароля БД, токена адміністратора і токена пристрою та записує їх у файл .env. Секрети відсутні у програмному коді та не потрапляють у репозиторій (файл .gitignore).
+
+2. Створює кластер PostgreSQL утилітою initdb: кодування UTF-8, автентифікація паролем за методом scram-sha-256, порядок сортування ICU uk-UA. Пароль передається через тимчасовий файл, який видаляється одразу після створення кластера.
+
+3. Запускає кластер утилітою pg_ctl і створює базу даних fieldkit; таблиці створює серверна частина під час першого запуску.
+
+4. Створює самопідписаний сертифікат TLS (RSA 2048, SHA-256, строк дії 365 днів) для імен localhost, 127.0.0.1 та IP-адреси комп’ютера в локальній мережі.
+
+5. Записує в config.json IoT клієнта адресу https://127.0.0.1:8443, шлях до сертифіката сервера для його перевірки та токен пристрою.
+
+Під час розгортання виявлено та усунено дві проблеми. Перша: утиліта pg_ctl запускає сервер PostgreSQL, який успадковує канали виводу батьківського процесу, тому виклик із перехопленням виводу ніколи не завершувався; виведення спрямовано в пристрій DEVNULL. Друга: після імпорту даних з резервної копії в PostgreSQL лічильники ідентифікаторів (послідовності) не змінюються, і нові записи могли б отримати вже зайняті ідентифікатори. До функції імпорту додано функцію reset_id_sequences (додаток В.3), яка встановлює кожну послідовність на максимальний наявний ідентифікатор.
+
+3.3 Налаштування та захист розгорнутої системи
+
+Налаштування серверної частини передаються через змінні середовища з файла .env: рядок підключення до БД, токени, каталог резервних копій, шляхи до сертифіката та ключа, порт. Захист даних забезпечується такими рішеннями:
+
+– увесь обмін даними з клієнтами виконується за HTTPS; IoT клієнт перевіряє сертифікат сервера за файлом ca_file (додаток В.5);
+
+– функції адміністрування доступні лише з токеном адміністратора, API пристрою — лише з токеном пристрою;
+
+– СУБД недоступна з мережі (listen_addresses = 127.0.0.1) і вимагає пароль;
+
+– персональні дані користувачів можна знеособити функцією адміністрування відповідно до GDPR (лабораторна робота № 3).
+
+Керування сертифікатами, заплановане в лабораторній роботі № 3, реалізовано модулем certificates.py (додаток В.2) і двома функціями адміністрування: GET /api/admin/certificate повертає імена хостів, строк дії, кількість днів до завершення, відбиток SHA-256 і ознаку того, що сертифікат варто оновити (менше 30 днів); POST /api/admin/certificate/renew випускає новий сертифікат для тих самих хостів на заданий строк від 30 до 825 днів, який набуває чинності після перезапуску сервера.
+
+Порядок сортування ICU uk-UA в базі даних забезпечує правильне впорядкування текстових значень українською мовою, а відповідь /api/health містить версію серверної частини та тип СУБД для контролю розгортання.
+
+3.4 Перевірка розгорнутої системи
+
+Після запуску виконано перевірку командою check, яка звертається до сервера за HTTPS з перевіркою сертифіката:
+
+✓ HTTPS і сертифікат, /api/health  [{'status': 'ok', 'version': '0.5.0',
+                                      'database': 'postgresql'}]
+✓ СУБД PostgreSQL  [postgresql]
+✓ адміністрування без токена → 403  [403]
+✓ сертифікат через API адміністратора  [днів до завершення: 364]
+✓ IoT API з хибним токеном → 403  [403]
+Перевірено параметри створеної бази даних: кодування UTF8, постачальник порядку сортування ICU, локаль uk-UA, створено вісім таблиць. Далі на розгорнутій системі виконано наскрізний сценарій: створення даних, видача комплекту, синхронізація IoT клієнта, сканування, вимірювання та надсилання показників, повернення комплекту без одного модуля (комплектність 66,7 %, статус «incomplete»), статистика, створення резервної копії, відновлення з неї та створення нового запису після відновлення. Усі операції виконано успішно. Автоматичні тести серверної частини (25) та IoT клієнта (12) також пройдено.
+
+3.5 Демонстрація функціональності системи
+
+Демонстрація відповідає бізнес-процесу, описаному в розділі 2.2 Vision & Scope. Відповідність етапів процесу та функцій системи наведено в таблиці 3.2.
+
+Таблиця 3.2 — Демонстрація бізнес-процесу на розгорнутій системі
+
+Етап бізнес-процесу | Функція системи
+
+Адміністратор налаштовує систему | Налаштування меж температури, мови, одиниць; перевірка сертифіката
+
+Завідувач реєструє модулі та формує комплект | Створення комплекту та модулів з NFC-мітками
+
+Керівник створює експедицію, комплект видається | Видача з перевіркою готовності комплекту
+
+IoT-пристрій отримує план комплекту | Синхронізація налаштувань IoT клієнта із сервером
+
+Контроль стану в полі, зокрема без мережі | Вимірювання, фільтрація, тривога, буферизація та надсилання показників
+
+Повернення: відсутні модулі та розбіжність | Перевірка повернення на пристрої та сервері, запис розбіжності, пояснення
+
+Аналіз втрат | Статистика повернень, температури, ризик втрати модулів
+
+Збереження даних | Резервна копія та відновлення
+
+4 Висновки
+
+У результаті виконання лабораторної роботи програмну систему розгорнуто на комп’ютері під керуванням Windows: серверна частина працює за протоколом HTTPS із власним сертифікатом, дані зберігаються в СУБД PostgreSQL з кодуванням UTF-8 і українським порядком сортування, секрети згенеровано автоматично й винесено з програмного коду, IoT клієнт під’єднано до розгорнутого сервера з перевіркою сертифіката.
+
+Реалізовано керування сертифікатом через функції адміністрування, виправлено скидання послідовностей ідентифікаторів після імпорту в PostgreSQL. Працездатність розгорнутої системи підтверджено автоматичною перевіркою, наскрізним сценарієм бізнес-процесу та 37 автоматичними тестами.
+
+5 Використані джерела
+
+1. PostgreSQL 18 Documentation. URL: https://www.postgresql.org/docs/18/ (дата звернення: 17.12.2026).
+
+2. Uvicorn : documentation. Settings, HTTPS. URL: https://www.uvicorn.org/settings/ (дата звернення: 17.12.2026).
+
+3. FastAPI : documentation. Deployment. URL: https://fastapi.tiangolo.com/deployment/ (дата звернення: 17.12.2026).
+
+4. cryptography : X.509 reference. URL: https://cryptography.io/en/latest/x509/ (дата звернення: 17.12.2026).
+
+5. Psycopg 3 documentation. URL: https://www.psycopg.org/psycopg3/docs/ (дата звернення: 17.12.2026).
+
+6. Unified Modeling Language Specification. Version 2.5.1. Object Management Group, 2017. URL: https://www.omg.org/spec/UML/2.5.1/ (дата звернення: 17.12.2026).
+
+7. Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» / упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+
+Додаток А
+Відеозапис
+
+Відеозапис презентації результатів лабораторної роботи: {ВСТАВИТИ ПОСИЛАННЯ НА YOUTUBE}
+
+Хронологічний опис відеозапису:
+
+00:00 — Вступ, архітектура розгорнутої системи
+
+00:45 — Розгортання: deploy.bat, секрети, PostgreSQL, сертифікат
+
+01:20 — Запуск і перевірка розгорнутої системи
+
+02:10 — Адміністрування: стан сертифіката
+
+02:49 — Зміна налаштувань бізнес-логіки
+
+03:01 — Налаштування та синхронізація IoT-клієнта
+
+03:21 — Сканування, вимірювання, передавання даних на сервер
+
+03:45 — Повернення комплекту без модуля
+
+04:07 — Розбіжність, статистика повернень, ризик, температура
+
+04:56 — Резервна копія та відновлення
+
+06:01 — Висновки
+
+Додаток Б
+Графічні матеріали
+
+[Рисунок наведено у PDF-версії звіту]
+
+Рисунок Б.1 — UML діаграма розгортання програмної системи
+
+Додаток В
+Програмний код
+
+В.1 Сценарій розгортання
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab5/ark-pzpi-24-1-pshenychnyi-nikita-lab5/deploy/fieldkit_deploy.py
+
+  1  """Deployment of FieldKit Return on one Windows computer (Lab 5).
+  2  
+  3  Commands (run with the Python of the server virtual environment):
+  4    setup  — secrets in .env, own PostgreSQL cluster, database, TLS certificate, IoT client config
+  5    start  — start PostgreSQL and the HTTPS server
+  6    stop   — stop PostgreSQL
+  7    check  — smoke test of the running deployment
+  8    iot    — write the settings of the IoT client for this deployment
+  9    reset  — recreate the empty database (asks for confirmation; for a repeated demonstration)
+ 10  """
+ 11  import glob
+ 12  import json
+ 13  import os
+ 14  import secrets
+ 15  import socket
+ 16  import ssl
+ 17  import subprocess
+ 18  import sys
+ 19  import urllib.error
+ 20  import urllib.request
+ 21  from pathlib import Path
+ 22  
+ 23  DEPLOY_DIR = Path(__file__).resolve().parent
+ 24  SERVER_DIR = DEPLOY_DIR.parent / "server"
+ 25  IOT_DIR = DEPLOY_DIR.parent / "iot"
+ 26  ENV_FILE = DEPLOY_DIR / ".env"
+ 27  PG_DATA = DEPLOY_DIR / "pgdata"
+ 28  LOG_DIR = DEPLOY_DIR / "logs"
+ 29  CERT_FILE = DEPLOY_DIR / "certs" / "server.crt"
+ 30  KEY_FILE = DEPLOY_DIR / "certs" / "server.key"
+ 31  PG_PORT = 5433          # the system PostgreSQL service (5432) is left untouched
+ 32  HTTPS_PORT = 8443
+ 33  DB_NAME = "fieldkit"
+ 34  DB_USER = "fieldkit"
+ 35  
+ 36  
+ 37  def pg_tool(name):
+ 38      """Path to a PostgreSQL utility: PG_BIN or the newest installed version."""
+ 39      folders = [os.getenv("PG_BIN", "")] + sorted(
+ 40          glob.glob(r"C:\Program Files\PostgreSQL\*\bin"), reverse=True)
+ 41      for folder in folders:
+ 42          candidate = Path(folder) / (name + ".exe")
+ 43          if folder and candidate.exists():
+ 44              return str(candidate)
+ 45      sys.exit(f"PostgreSQL utility {name} not found; set PG_BIN")
+ 46  
+ 47  
+ 48  def read_env():
+ 49      values = {}
+ 50      for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+ 51          if line.strip() and not line.startswith("#"):
+ 52              key, _, value = line.partition("=")
+ 53              values[key.strip()] = value.strip()
+ 54      return values
+ 55  
+ 56  
+ 57  def lan_address():
+ 58      """IP address of this computer in the local network (for the ESP32 device)."""
+ 59      with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+ 60          try:
+ 61              probe.connect(("192.0.2.1", 9))  # no packet is sent for UDP connect
+ 62              return probe.getsockname()[0]
+ 63          except OSError:
+ 64              return "127.0.0.1"
+ 65  
+ 66  
+ 67  def write_env():
+ 68      """Generate secrets once; they never appear in the source code."""
+ 69      if ENV_FILE.exists():
+ 70          print("· .env вже існує — секрети не змінюються")
+ 71          return
+ 72      password = secrets.token_urlsafe(18)
+ 73      lines = [
+ 74          "# FieldKit Return deployment settings. Do not commit this file.",
+ 75          f"FIELDKIT_DB_URL=postgresql+psycopg://{DB_USER}:{password}@127.0.0.1:{PG_PORT}/{DB_NAME}",
+ 76          f"FIELDKIT_DB_PASSWORD={password}",
+ 77          f"FIELDKIT_ADMIN_TOKEN={secrets.token_urlsafe(24)}",
+ 78          f"FIELDKIT_DEVICE_TOKEN={secrets.token_urlsafe(24)}",
+ 79          f"FIELDKIT_BACKUP_DIR={DEPLOY_DIR / 'backups'}",
+ 80          f"FIELDKIT_TLS_CERT={CERT_FILE}",
+ 81          f"FIELDKIT_TLS_KEY={KEY_FILE}",
+ 82          f"FIELDKIT_PORT={HTTPS_PORT}",
+ 83      ]
+ 84      ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+ 85      print("✓ створено .env з випадковими паролем БД і токенами")
+ 86  
+ 87  
+ 88  def init_cluster(password):
+ 89      """Own PostgreSQL cluster: UTF-8, password authentication, Ukrainian collation if available."""
+ 90      if PG_DATA.exists():
+ 91          print("· кластер PostgreSQL вже створено")
+ 92          return
+ 93      password_file = DEPLOY_DIR / "pw.tmp"
+ 94      password_file.write_text(password, encoding="utf-8")
+ 95      base = [pg_tool("initdb"), "-D", str(PG_DATA), "-U", DB_USER,
+ 96              f"--pwfile={password_file}", "-A", "scram-sha-256", "-E", "UTF8"]
+ 97      try:
+ 98          result = subprocess.run(base + ["--locale-provider=icu", "--icu-locale=uk-UA",
+ 99                                          "--locale=C"], capture_output=True, text=True)
+100          if result.returncode != 0:  # build without ICU: plain C collation
+101              subprocess.run(base + ["--locale=C"], check=True, capture_output=True)
+102              print("✓ кластер PostgreSQL створено (порядок сортування C)")
+103          else:
+104              print("✓ кластер PostgreSQL створено (порядок сортування ICU uk-UA)")
+105      finally:
+106          password_file.unlink(missing_ok=True)
+107  
+108  
+109  def pg_running():
+110      return subprocess.run([pg_tool("pg_ctl"), "status", "-D", str(PG_DATA)],
+111                            capture_output=True).returncode == 0
+112  
+113  
+114  def start_postgres():
+115      if pg_running():
+116          return
+117      LOG_DIR.mkdir(exist_ok=True)
+118      # No pipes here: the started server would inherit them and the call would never return.
+119      subprocess.run([pg_tool("pg_ctl"), "start", "-w", "-D", str(PG_DATA),
+120                      "-l", str(LOG_DIR / "postgres.log"),
+121                      "-o", f"-p {PG_PORT} -c listen_addresses=127.0.0.1"],
+122                     check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+123                     stderr=subprocess.DEVNULL)
+124      print(f"✓ PostgreSQL запущено на 127.0.0.1:{PG_PORT}")
+125  
+126  
+127  def create_database(password):
+128      import psycopg
+129      with psycopg.connect(host="127.0.0.1", port=PG_PORT, user=DB_USER, password=password,
+130                           dbname="postgres", autocommit=True) as connection:
+131          exists = connection.execute("SELECT 1 FROM pg_database WHERE datname = %s",
+132                                      (DB_NAME,)).fetchone()
+133          if exists:
+134              print("· база даних fieldkit вже існує")
+135          else:
+136              connection.execute(f"CREATE DATABASE {DB_NAME}")
+137              print("✓ створено базу даних fieldkit")
+138  
+139  
+140  def reset_database(confirm=input):
+141      """Drop and create the database again; the server must be stopped."""
+142      if confirm("Усі дані БД fieldkit буде видалено. Введіть yes для підтвердження: ") != "yes":
+143          print("скасовано")
+144          return False
+145      import psycopg
+146      password = read_env()["FIELDKIT_DB_PASSWORD"]
+147      start_postgres()
+148      with psycopg.connect(host="127.0.0.1", port=PG_PORT, user=DB_USER, password=password,
+149                           dbname="postgres", autocommit=True) as connection:
+150          connection.execute(f"DROP DATABASE IF EXISTS {DB_NAME} WITH (FORCE)")
+151      create_database(password)
+152      return True
+153  
+154  
+155  def create_certificate():
+156      if CERT_FILE.exists():
+157          print("· сертифікат вже існує")
+158          return
+159      sys.path.insert(0, str(SERVER_DIR))
+160      from app.services.certificates import generate_self_signed
+161      hosts = ["localhost", "127.0.0.1", lan_address()]
+162      generate_self_signed(CERT_FILE, KEY_FILE, hosts)
+163      print("✓ створено сертифікат TLS для", ", ".join(hosts))
+164  
+165  
+166  def configure_iot_client(env):
+167      """IoT client settings for the deployed server: HTTPS address, certificate, device token."""
+168      config_path = IOT_DIR / "config.json"
+169      config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+170      config.update({"server_url": f"https://127.0.0.1:{HTTPS_PORT}",
+171                     "ca_file": str(CERT_FILE), "device_token": env["FIELDKIT_DEVICE_TOKEN"]})
+172      config_path.write_text(json.dumps(config, indent=1), encoding="utf-8")
+173      print("✓ налаштовано IoT-клієнт:", config["server_url"])
+174  
+175  
+176  def setup():
+177      write_env()
+178      env = read_env()
+179      init_cluster(env["FIELDKIT_DB_PASSWORD"])
+180      start_postgres()
+181      create_database(env["FIELDKIT_DB_PASSWORD"])
+182      create_certificate()
+183      configure_iot_client(env)
+184      print("\nГотово. Токен адміністратора (для /docs, поле x-admin-token):")
+185      print("  " + env["FIELDKIT_ADMIN_TOKEN"])
+186  
+187  
+188  def start():
+189      env = read_env()
+190      start_postgres()
+191      os.environ.update(env)
+192      os.chdir(SERVER_DIR)
+193      sys.path.insert(0, str(SERVER_DIR))
+194      import uvicorn
+195      print(f"Сервер: https://127.0.0.1:{HTTPS_PORT}/docs  (і https://{lan_address()}:{HTTPS_PORT})")
+196      uvicorn.run("app.main:app", host="0.0.0.0", port=int(env["FIELDKIT_PORT"]),
+197                  ssl_certfile=env["FIELDKIT_TLS_CERT"], ssl_keyfile=env["FIELDKIT_TLS_KEY"])
+198  
+199  
+200  def stop():
+201      if pg_running():
+202          subprocess.run([pg_tool("pg_ctl"), "stop", "-D", str(PG_DATA), "-m", "fast"],
+203                         check=True, capture_output=True)
+204      print("✓ PostgreSQL зупинено")
+205  
+206  
+207  def request(path, headers=None):
+208      context = ssl.create_default_context(cafile=str(CERT_FILE))
+209      url = f"https://127.0.0.1:{HTTPS_PORT}{path}"
+210      try:
+211          with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}),
+212                                      timeout=5, context=context) as response:
+213              return response.status, json.loads(response.read())
+214      except urllib.error.HTTPError as error:
+215          return error.code, None
+216  
+217  
+218  def check():
+219      """Smoke test: HTTPS with certificate verification, database type, access control."""
+220      env = read_env()
+221      results = []
+222      status, body = request("/api/health")
+223      results.append(("HTTPS і сертифікат, /api/health", status == 200, body))
+224      results.append(("СУБД PostgreSQL", bool(body) and body.get("database") == "postgresql",
+225                      body and body.get("database")))
+226      status, _ = request("/api/admin/settings")
+227      results.append(("адміністрування без токена → 403", status == 403, status))
+228      status, body = request("/api/admin/certificate",
+229                             {"X-Admin-Token": env["FIELDKIT_ADMIN_TOKEN"]})
+230      results.append(("сертифікат через API адміністратора", status == 200,
+231                      body and f"днів до завершення: {body['days_left']}"))
+232      status, _ = request("/api/iot/kits/1/config", {"X-Device-Token": "wrong"})
+233      results.append(("IoT API з хибним токеном → 403", status == 403, status))
+234      for name, passed, detail in results:
+235          print(("✓ " if passed else "✗ ") + name + f"  [{detail}]")
+236      return all(passed for _, passed, _ in results)
+237  
+238  
+239  if __name__ == "__main__":
+240      command = sys.argv[1] if len(sys.argv) > 1 else ""
+241      actions = {"setup": setup, "start": start, "stop": stop, "check": check,
+242                 "iot": lambda: configure_iot_client(read_env()), "reset": reset_database}
+243      if command not in actions:
+244          sys.exit(__doc__)
+245      outcome = actions[command]()
+246      sys.exit(0 if outcome is not False else 1)
+В.2 Керування сертифікатом TLS
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab5/ark-pzpi-24-1-pshenychnyi-nikita-lab5/server/app/services/certificates.py
+
+  1  """Management of the server TLS certificate (Lab 5): creation, inspection, renewal."""
+  2  import ipaddress
+  3  import os
+  4  from datetime import datetime, timedelta, timezone
+  5  from pathlib import Path
+  6  
+  7  from cryptography import x509
+  8  from cryptography.hazmat.primitives import hashes, serialization
+  9  from cryptography.hazmat.primitives.asymmetric import rsa
+ 10  from cryptography.x509.oid import NameOID
+ 11  
+ 12  RENEW_WARNING_DAYS = 30
+ 13  DEFAULT_VALIDITY_DAYS = 365
+ 14  
+ 15  
+ 16  class CertificateError(Exception):
+ 17      """Raised when the certificate is not configured or cannot be read."""
+ 18  
+ 19  
+ 20  def certificate_paths() -> tuple[Path, Path]:
+ 21      """Certificate and key files configured by the deployment (.env)."""
+ 22      cert = os.getenv("FIELDKIT_TLS_CERT")
+ 23      key = os.getenv("FIELDKIT_TLS_KEY")
+ 24      if not cert or not key:
+ 25          raise CertificateError("TLS certificate is not configured")
+ 26      return Path(cert), Path(key)
+ 27  
+ 28  
+ 29  def generate_self_signed(cert_path: Path, key_path: Path, hosts: list[str],
+ 30                           days: int = DEFAULT_VALIDITY_DAYS) -> None:
+ 31      """Create an RSA key and a self-signed certificate for the given host names and IPs."""
+ 32      key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+ 33      name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hosts[0]),
+ 34                        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "FieldKit Return")])
+ 35      alt_names = []
+ 36      for host in hosts:
+ 37          try:
+ 38              alt_names.append(x509.IPAddress(ipaddress.ip_address(host)))
+ 39          except ValueError:
+ 40              alt_names.append(x509.DNSName(host))
+ 41      now = datetime.now(timezone.utc)
+ 42      certificate = (
+ 43          x509.CertificateBuilder()
+ 44          .subject_name(name).issuer_name(name).public_key(key.public_key())
+ 45          .serial_number(x509.random_serial_number())
+ 46          .not_valid_before(now - timedelta(minutes=5))
+ 47          .not_valid_after(now + timedelta(days=days))
+ 48          .add_extension(x509.SubjectAlternativeName(alt_names), critical=False)
+ 49          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+ 50          .sign(key, hashes.SHA256())
+ 51      )
+ 52      cert_path.parent.mkdir(parents=True, exist_ok=True)
+ 53      key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+ 54                                             serialization.PrivateFormat.TraditionalOpenSSL,
+ 55                                             serialization.NoEncryption()))
+ 56      cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+ 57  
+ 58  
+ 59  def certificate_info(cert_path: Path) -> dict:
+ 60      """Subject, host names, validity period and fingerprint of a certificate."""
+ 61      try:
+ 62          certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+ 63      except (OSError, ValueError) as error:
+ 64          raise CertificateError(f"cannot read certificate: {error}") from error
+ 65      days_left = (certificate.not_valid_after_utc - datetime.now(timezone.utc)).days
+ 66      try:
+ 67          alt_names = certificate.extensions.get_extension_for_class(
+ 68              x509.SubjectAlternativeName).value
+ 69          hosts = [str(value) for value in alt_names.get_values_for_type(x509.DNSName)]
+ 70          hosts += [str(value) for value in alt_names.get_values_for_type(x509.IPAddress)]
+ 71      except x509.ExtensionNotFound:
+ 72          hosts = []
+ 73      return {
+ 74          "subject": certificate.subject.rfc4514_string(),
+ 75          "hosts": hosts,
+ 76          "not_before": certificate.not_valid_before_utc.isoformat(),
+ 77          "not_after": certificate.not_valid_after_utc.isoformat(),
+ 78          "days_left": days_left,
+ 79          "renewal_recommended": days_left < RENEW_WARNING_DAYS,
+ 80          "sha256": certificate.fingerprint(hashes.SHA256()).hex(":"),
+ 81      }
+ 82  
+ 83  
+ 84  def renew_certificate(days: int) -> dict:
+ 85      """Issue a new certificate for the same hosts; the server must be restarted to use it."""
+ 86      cert_path, key_path = certificate_paths()
+ 87      hosts = certificate_info(cert_path)["hosts"] or ["localhost"]
+ 88      generate_self_signed(cert_path, key_path, hosts, days)
+ 89      return {**certificate_info(cert_path), "restart_required": True}
+В.3 Експорт, імпорт і скидання послідовностей PostgreSQL
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab5/ark-pzpi-24-1-pshenychnyi-nikita-lab5/server/app/services/backup.py
+
+  1  """Administration of data: export, import, backup copies and restore (JSON format)."""
+  2  import json
+  3  import os
+  4  from datetime import date, datetime
+  5  from pathlib import Path
+  6  
+  7  from sqlalchemy import Date, DateTime, delete, select, text
+  8  from sqlalchemy.orm import Session
+  9  
+ 10  from ..models import (Checkout, Discrepancy, Expedition, Kit, Module, SensorReading,
+ 11                        Setting, User, utc_now)
+ 12  
+ 13  FORMAT_VERSION = 1
+ 14  BACKUP_DIR = Path(os.getenv("FIELDKIT_BACKUP_DIR", "./backups"))
+ 15  # Parent tables first: this order keeps foreign keys valid during import.
+ 16  TABLES = [Setting, User, Expedition, Kit, Module, Checkout, Discrepancy, SensorReading]
+ 17  
+ 18  
+ 19  class BackupError(Exception):
+ 20      """Raised for a wrong backup name or an incompatible export file."""
+ 21  
+ 22  
+ 23  def export_data(db: Session) -> dict:
+ 24      """All data and settings of the system as one JSON-compatible document."""
+ 25      return {
+ 26          "format_version": FORMAT_VERSION,
+ 27          "exported_at": utc_now().isoformat(),
+ 28          "tables": {model.__tablename__: [row_to_dict(row) for row in db.scalars(select(model))]
+ 29                     for model in TABLES},
+ 30      }
+ 31  
+ 32  
+ 33  def import_data(db: Session, document: dict) -> dict[str, int]:
+ 34      """Replace all data with the content of an export document (one transaction)."""
+ 35      if document.get("format_version") != FORMAT_VERSION:
+ 36          raise BackupError("unsupported format_version")
+ 37      tables = document.get("tables", {})
+ 38      counts = {}
+ 39      try:
+ 40          for model in reversed(TABLES):
+ 41              db.execute(delete(model))
+ 42          for model in TABLES:
+ 43              rows = tables.get(model.__tablename__, [])
+ 44              db.add_all(model(**dict_to_row(model, row)) for row in rows)
+ 45              db.flush()
+ 46              counts[model.__tablename__] = len(rows)
+ 47          reset_id_sequences(db)
+ 48          db.commit()
+ 49      except Exception as error:
+ 50          db.rollback()
+ 51          raise BackupError(f"import failed: {error}") from error
+ 52      return counts
+ 53  
+ 54  
+ 55  def reset_id_sequences(db: Session) -> None:
+ 56      """PostgreSQL: move id sequences past the imported ids, so new records do not collide."""
+ 57      if db.get_bind().dialect.name != "postgresql":
+ 58          return
+ 59      for model in TABLES:
+ 60          if "id" not in model.__table__.columns:
+ 61              continue
+ 62          table = model.__tablename__
+ 63          db.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+ 64                          f"COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM {table}"))
+ 65  
+ 66  
+ 67  def create_backup(db: Session) -> str:
+ 68      """Write the export document to a new file in the backup directory."""
+ 69      BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+ 70      name = "backup-" + utc_now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
+ 71      (BACKUP_DIR / name).write_text(json.dumps(export_data(db), ensure_ascii=False, indent=1),
+ 72                                     encoding="utf-8")
+ 73      return name
+ 74  
+ 75  
+ 76  def list_backups() -> list[str]:
+ 77      """Names of the existing backup files, newest first."""
+ 78      if not BACKUP_DIR.exists():
+ 79          return []
+ 80      return sorted((path.name for path in BACKUP_DIR.glob("backup-*.json")), reverse=True)
+ 81  
+ 82  
+ 83  def restore_backup(db: Session, name: str) -> dict[str, int]:
+ 84      """Import data from a backup file chosen by name."""
+ 85      if name not in list_backups():
+ 86          raise BackupError(f"backup {name} not found")
+ 87      document = json.loads((BACKUP_DIR / name).read_text(encoding="utf-8"))
+ 88      return import_data(db, document)
+ 89  
+ 90  
+ 91  def row_to_dict(row) -> dict:
+ 92      """ORM object -> dict; dates and times are written in ISO 8601."""
+ 93      result = {}
+ 94      for column in row.__table__.columns:
+ 95          value = getattr(row, column.key)
+ 96          result[column.key] = value.isoformat() if isinstance(value, (date, datetime)) else value
+ 97      return result
+ 98  
+ 99  
+100  def dict_to_row(model, data: dict) -> dict:
+101      """Dict from an export file -> ORM constructor arguments; ISO strings become dates."""
+102      values = {}
+103      for column in model.__table__.columns:
+104          if column.key not in data:
+105              continue
+106          value = data[column.key]
+107          if value is not None and isinstance(column.type, DateTime):
+108              value = datetime.fromisoformat(value)
+109          elif value is not None and isinstance(column.type, Date):
+110              value = date.fromisoformat(value)
+111          values[column.key] = value
+112      return values
+В.4 Функції адміністрування, зокрема сертифіката
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab5/ark-pzpi-24-1-pshenychnyi-nikita-lab5/server/app/admin.py
+
+  1  """Administration API (Labs 3, 5): settings, users, export/import, backups, certificate."""
+  2  import os
+  3  import secrets
+  4  
+  5  from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+  6  from sqlalchemy.orm import Session
+  7  
+  8  from . import i18n, models, schemas
+  9  from .crud import EntityNotFoundError, Repository
+ 10  from .database import get_db
+ 11  from .services import backup, certificates
+ 12  from .services.settings import read_settings, write_settings
+ 13  
+ 14  
+ 15  def require_admin(x_admin_token: str | None = Header(default=None),
+ 16                    accept_language: str | None = Header(default=None)) -> None:
+ 17      """Allow the request only with the administrator token (constant-time check)."""
+ 18      expected = os.getenv("FIELDKIT_ADMIN_TOKEN", "admin-dev-token")
+ 19      if not x_admin_token or not secrets.compare_digest(x_admin_token, expected):
+ 20          locale = i18n.pick_locale(accept_language)
+ 21          raise HTTPException(status.HTTP_403_FORBIDDEN,
+ 22                              i18n.translate("forbidden", locale))
+ 23  
+ 24  
+ 25  router = APIRouter(prefix="/api/admin", tags=["administration"],
+ 26                     dependencies=[Depends(require_admin)])
+ 27  
+ 28  
+ 29  def run(action):
+ 30      """Map service exceptions to HTTP status codes."""
+ 31      try:
+ 32          return action()
+ 33      except EntityNotFoundError as error:
+ 34          raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+ 35      except backup.BackupError as error:
+ 36          raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from error
+ 37      except certificates.CertificateError as error:
+ 38          raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+ 39  
+ 40  
+ 41  @router.get("/settings")
+ 42  def get_settings(db: Session = Depends(get_db)):
+ 43      """Current system settings."""
+ 44      return read_settings(db)
+ 45  
+ 46  
+ 47  @router.put("/settings")
+ 48  def update_settings(data: schemas.SettingsUpdate, db: Session = Depends(get_db)):
+ 49      """Change settings: temperature range, default language, units, time zone."""
+ 50      changes = {key: str(value)
+ 51                 for key, value in data.model_dump(exclude_none=True).items()}
+ 52      merged = {**read_settings(db), **changes}
+ 53      if (float(merged["min_case_temperature_c"])
+ 54              >= float(merged["max_case_temperature_c"])):
+ 55          raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+ 56                              "min_case_temperature_c must be less than "
+ 57                              "max_case_temperature_c")
+ 58      return write_settings(db, changes)
+ 59  
+ 60  
+ 61  @router.patch("/users/{user_id}/role", response_model=schemas.UserRead)
+ 62  def change_role(user_id: int, data: schemas.RoleUpdate,
+ 63                  db: Session = Depends(get_db)):
+ 64      """Grant a user another role."""
+ 65      return run(lambda: Repository(models.User).update(db, user_id, data))
+ 66  
+ 67  
+ 68  @router.post("/users/{user_id}/anonymize", response_model=schemas.UserRead)
+ 69  def anonymize_user(user_id: int, db: Session = Depends(get_db)):
+ 70      """GDPR right to erasure: replace personal data, keep the checkout history."""
+ 71      def action():
+ 72          user = Repository(models.User).get(db, user_id)
+ 73          user.full_name = f"Anonymized user {user.id}"
+ 74          user.email = f"deleted-{user.id}@anonymized.example.com"
+ 75          db.commit()
+ 76          db.refresh(user)
+ 77          return user
+ 78      return run(action)
+ 79  
+ 80  
+ 81  @router.get("/export")
+ 82  def export_data(db: Session = Depends(get_db)):
+ 83      """All data and settings as one JSON document."""
+ 84      return backup.export_data(db)
+ 85  
+ 86  
+ 87  @router.post("/import")
+ 88  def import_data(document: dict, db: Session = Depends(get_db)):
+ 89      """Replace all data with an exported JSON document."""
+ 90      return run(lambda: backup.import_data(db, document))
+ 91  
+ 92  
+ 93  @router.post("/backups", status_code=status.HTTP_201_CREATED)
+ 94  def create_backup(db: Session = Depends(get_db)):
+ 95      """Create a backup copy of data and settings."""
+ 96      return {"name": backup.create_backup(db)}
+ 97  
+ 98  
+ 99  @router.get("/backups")
+100  def list_backups():
+101      """Existing backup copies, newest first."""
+102      return backup.list_backups()
+103  
+104  
+105  @router.post("/backups/{name}/restore")
+106  def restore_backup(name: str, db: Session = Depends(get_db)):
+107      """Restore data and settings from a backup copy."""
+108      return run(lambda: backup.restore_backup(db, name))
+109  
+110  
+111  @router.get("/certificate")
+112  def certificate_info():
+113      """TLS certificate of the server: hosts, validity period, renewal recommendation."""
+114      return run(lambda: certificates.certificate_info(certificates.certificate_paths()[0]))
+115  
+116  
+117  @router.post("/certificate/renew")
+118  def renew_certificate(days: int = Query(default=365, ge=30, le=825)):
+119      """Issue a new certificate for the same hosts (takes effect after a restart)."""
+120      return run(lambda: certificates.renew_certificate(days))
+В.5 Клієнт API з перевіркою сертифіката HTTPS
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab5/ark-pzpi-24-1-pshenychnyi-nikita-lab5/iot/api_client.py
+
+  1  """HTTP/JSON client of the server API for the IoT device."""
+  2  import json
+  3  
+  4  try:  # MicroPython on ESP32
+  5      import urequests as _http
+  6  except ImportError:  # CPython: emulation mode
+  7      _http = None
+  8      import ssl
+  9      import urllib.error
+ 10      import urllib.request
+ 11  
+ 12  
+ 13  class ServerUnavailable(Exception):
+ 14      """No connection to the server: the device keeps working offline."""
+ 15  
+ 16  
+ 17  class ServerError(Exception):
+ 18      """The server rejected the request (HTTP 4xx/5xx)."""
+ 19  
+ 20      def __init__(self, status, detail):
+ 21          super().__init__("HTTP {}: {}".format(status, detail))
+ 22          self.status = status
+ 23          self.detail = detail
+ 24  
+ 25  
+ 26  def urllib_transport(method, url, body, headers, ca_file=""):
+ 27      """Send a request with the standard library; returns (status, parsed JSON).
+ 28  
+ 29      For HTTPS the server certificate is verified, with `ca_file` when it is self-signed.
+ 30      """
+ 31      data = json.dumps(body).encode() if body is not None else None
+ 32      request = urllib.request.Request(url, data=data, method=method, headers=headers)
+ 33      context = ssl.create_default_context(cafile=ca_file or None) \
+ 34          if url.startswith("https") else None
+ 35      try:
+ 36          with urllib.request.urlopen(request, timeout=5, context=context) as response:
+ 37              return response.status, json.loads(response.read() or b"null")
+ 38      except urllib.error.HTTPError as error:
+ 39          return error.code, json.loads(error.read() or b"null")
+ 40      except (urllib.error.URLError, OSError) as error:
+ 41          raise ServerUnavailable(str(error))
+ 42  
+ 43  
+ 44  def urequests_transport(method, url, body, headers):
+ 45      """Send a request with urequests on the microcontroller."""
+ 46      try:
+ 47          response = _http.request(method, url, json=body, headers=headers)
+ 48      except OSError as error:
+ 49          raise ServerUnavailable(str(error))
+ 50      try:
+ 51          return response.status_code, response.json()
+ 52      finally:
+ 53          response.close()
+ 54  
+ 55  
+ 56  class ServerClient:
+ 57      """Calls of the /api/iot endpoints with the device token."""
+ 58  
+ 59      def __init__(self, config, transport=None):
+ 60          self.config = config
+ 61          self.transport = transport or (urequests_transport if _http else self._urllib)
+ 62  
+ 63      def _urllib(self, method, url, body, headers):
+ 64          return urllib_transport(method, url, body, headers, self.config.get("ca_file"))
+ 65  
+ 66      def _call(self, method, path, body=None):
+ 67          headers = {"Content-Type": "application/json",
+ 68                     "X-Device-Token": self.config.get("device_token"),
+ 69                     "Accept-Language": self.config.get("language")}
+ 70          url = self.config.get("server_url").rstrip("/") + path
+ 71          status, payload = self.transport(method, url, body, headers)
+ 72          if status >= 400:
+ 73              detail = payload.get("detail") if isinstance(payload, dict) else payload
+ 74              raise ServerError(status, detail)
+ 75          return payload
+ 76  
+ 77      def kit_path(self, suffix):
+ 78          return "/api/iot/kits/{}/{}".format(self.config.get("kit_id"), suffix)
+ 79  
+ 80      def fetch_config(self):
+ 81          return self._call("GET", self.kit_path("config"))
+ 82  
+ 83      def upload_readings(self, readings):
+ 84          return self._call("POST", self.kit_path("readings"), {"readings": readings})
+ 85  
+ 86      def report_return(self, scanned_uids, case_temperature_c):
+ 87          return self._call("POST", self.kit_path("return"), {
+ 88              "scanned_uids": scanned_uids, "case_temperature_c": case_temperature_c})

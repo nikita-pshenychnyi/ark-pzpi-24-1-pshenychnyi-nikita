@@ -1,0 +1,1021 @@
+Харківський національний університет радіоелектроніки
+
+Факультет комп’ютерних наук
+
+Катедра програмної інженерії
+
+ЗВІТ
+
+з лабораторної роботи № 4
+
+з дисципліни «Аналіз та рефакторинґ коду»
+
+на тему: «Розробка IoT клієнта (бізнес-логіки та функцій налаштування)»
+
+Виконав
+ст. гр. ПЗПІ-24-1
+Пшеничний Нікіта
+
+Перевірив
+асистент катедри ПІ
+Дашенков Дмитро Сергійович
+
+Харків 2026
+
+1 Історія змін
+
+Зміни у звіті, дата та версія наведені в таблиці 1.1.
+
+Таблиця 1.1 — Історія змін звіту
+
+№ | Дата | Версія звіту | Опис змін та виправлень
+
+1 | 17.12.2026 | 0.1 | Створено розділ «Завдання»
+
+2 | 17.12.2026 | 0.2 | Створено розділ «Опис виконаної роботи» та додатки Б і В
+
+3 | 17.12.2026 | 1.0 | Створено розділи «Висновки», «Використані джерела» та додаток А
+
+2 Завдання
+
+Відповідно до методичних вказівок до лабораторної роботи № 4 потрібно:
+
+– розробити будову програмного забезпечення IoT клієнта;
+
+– створити UML діаграму прецедентів для IoT клієнта;
+
+– розробити бізнес-логіку (математичну обробку пов’язаних із предметною областю даних) та функції налаштування IoT клієнта;
+
+– створити діаграму діяльності для IoT клієнта;
+
+– створити програмну реалізацію бізнес-логіки та функцій налаштування IoT клієнта і перевірити його роботу;
+
+– завантажити програмний код у GitHub репозиторій у гілку main;
+
+– створити відеозапис демонстрації функціональності IoT клієнта, описаної в розділі 3.1 Vision & Scope, з хронологічним описом та опублікувати його на YouTube;
+
+– створити звіт, експортувати його у формат PDF для платформи dl.nure.ua та у текстовий файл з кодуванням UTF-8 для GitHub репозиторію.
+
+3 Опис виконаної роботи
+
+3.1 Призначення та будова IoT клієнта
+
+IoT клієнт — це програмне забезпечення пристрою, встановленого в кейсі комплекту польових датчиків (розділ 3.1 Vision & Scope). Пристрій вимірює температуру в кейсі, зчитує NFC-мітки вкладених модулів, перевіряє комплектність за планом, показує стан RGB-світлодіодом, накопичує дані за відсутності мережі та обмінюється даними із серверною частиною системи.
+
+Як апаратну платформу обрано мікроконтролер ESP32 з вбудованим Wi-Fi, датчик температури DS18B20 (інтерфейс 1-Wire), NFC-зчитувач MFRC522 (інтерфейс SPI) та RGB-світлодіод. Програмне забезпечення написано мовою MicroPython — реалізацією Python для вбудованих систем. Вибір обґрунтовано тим, що серверна частина системи написана мовою Python, тому формули бізнес-логіки, формати даних і підходи до тестування спільні для всієї системи.
+
+Програмне забезпечення поділено на шари, а апаратний рівень відокремлено від логіки пристрою:
+
+– logic.py — бізнес-логіка: математична обробка даних датчиків і міток (додаток В.1);
+
+– config.py — функції налаштування: значення за замовчуванням, перевірка діапазонів, збереження у файлі config.json (додаток В.2);
+
+– device.py — робочий цикл пристрою, що поєднує вимірювання, сканування, буферизацію та обмін із сервером (додаток В.3);
+
+– api_client.py — клієнт прикладного програмного інтерфейсу сервера (додаток В.4);
+
+– main.py — сервісна консоль для налаштування та перевірки пристрою (додаток В.5);
+
+– hal_esp32.py і hal_sim.py — апаратний рівень для ESP32 та його емуляція на персональному комп’ютері (додатки В.6, В.7).
+
+Модулі logic.py, config.py і device.py використовують лише базові можливості мови та однаково виконуються в MicroPython на ESP32 і в CPython на ПК. Об’єкт апаратного рівня передається в клас CaseDevice ззовні (впровадження залежності), тому той самий код пристрою працює з реальним обладнанням або з емуляцією. Через відсутність фізичної плати перевірку виконано в режимі емуляції апаратної частини: модуль hal_sim.py імітує шум датчика температури, випадкові пропуски зчитування NFC-міток і вимкнення мережі. Модуль hal_esp32.py на фізичній платі не перевірявся.
+
+Прецеденти IoT клієнта показано на UML діаграмі прецедентів (рисунок Б.1). Акторами є таймер вимірювань, учасник експедиції, який кладе модулі в кейс і запускає перевірку повернення, адміністратор, який налаштовує пристрій через сервісну консоль, та сервер.
+
+3.2 Взаємодія із серверною частиною
+
+Обмін даними виконується за протоколом HTTP з повідомленнями у форматі JSON; під час розгортання (лабораторна робота № 5) — через HTTPS. На мікроконтролері використовується модуль urequests, на ПК — стандартна бібліотека urllib; вибір виконується автоматично. Для пристрою на сервері додано модуль iot.py з трьома ресурсами, доступ до яких захищено заголовком X-Device-Token (таблиця 3.1).
+
+Таблиця 3.1 — Прикладний програмний інтерфейс для IoT клієнта
+
+Метод і шлях | Призначення
+
+GET /api/iot/kits/{id}/config | План комплекту (NFC-мітки модулів) та допустимий діапазон температури для роботи без мережі
+
+POST /api/iot/kits/{id}/readings | Пакет показників з буфера пристрою, зокрема зібраних без мережі, з часом вимірювання
+
+POST /api/iot/kits/{id}/return | Перевірка повернення: сервер сам знаходить відкриту видачу комплекту та виконує бізнес-логіку лабораторної роботи № 3
+
+Якщо сервер недоступний, клієнт генерує виняток ServerUnavailable, а пристрій продовжує працювати автономно: показники залишаються в буфері, а перевірка повернення зберігається як відкладена й надсилається після відновлення зв’язку.
+
+3.3 Бізнес-логіка: математична обробка даних
+
+Фільтрація температури. Сирі значення датчика містять шум і поодинокі хибні сплески. Спочатку застосовується медіанний фільтр за трьома останніми значеннями, який повністю відкидає одиничний сплеск, далі — експоненційне згладжування за формулою (3.1).
+
+sk = α · mk + (1 − α) · sk−1,&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;(3.1)
+
+де sk — згладжена температура, °C; mk — медіана трьох останніх вимірювань, °C; α — коефіцієнт згладжування (налаштування ema_alpha, 0 < α ≤ 1).
+
+Тривога з гістерезисом. Тривога вмикається, якщо температура виходить за межі [tmin, tmax], і вимикається лише тоді, коли температура повертається в межі [tmin + h, tmax − h], де h — гістерезис (налаштування hysteresis_c). Це усуває багаторазове перемикання світлодіода, коли температура коливається біля межі.
+
+Теплове навантаження. Для оцінювання впливу перегрівання на модулі обчислюється кількість градусо-хвилин понад допустимий максимум за формулою (3.2).
+
+E = Σ max(0, sk − tmax) · Δt / 60,&#8195;&#8195;&#8195;&#8195;&#8195;&#8195;(3.2)
+
+де E — теплове навантаження, °C·хв; Δt — інтервал вимірювання, с (налаштування sample_interval_s).
+
+Відбір стабільних NFC-міток. Зчитувач може пропустити мітку в окремому раунді або випадково зчитати сторонню. Тому сканування виконується в N раундів (налаштування scan_rounds), і мітка вважається наявною, якщо її зчитано щонайменше в k раундах (налаштування scan_threshold, k ≤ N).
+
+Перевірка комплектності. Для стабільних міток визначаються відсутні та сторонні мітки й комплектність за тією самою формулою, що й на сервері: P = (|E| − |M|) / |E| · 100 %. Колір світлодіода обирається так: червоний — є відсутні модулі, жовтий — комплект повний, але діє температурна тривога, зелений — норма.
+
+Буферизація та агрегація. Показники зберігаються в кільцевому буфері ємністю buffer_capacity: після заповнення найстаріший запис видаляється, а кількість втрачених записів підраховується. Перед надсиланням буфер стискається: кожні g послідовних показників (налаштування aggregate_group) замінюються одним записом із середньою температурою, мінімальною кількістю модулів і часом останнього вимірювання групи. Це зменшує обсяг переданих даних після тривалої роботи без мережі.
+
+Послідовність роботи пристрою показано на UML діаграмі діяльності (рисунок Б.2).
+
+3.4 Функції налаштування
+
+Налаштування зберігаються у файлі config.json у флеш-пам’яті пристрою. Клас DeviceConfig перевіряє кожну зміну: ключ має бути відомим, значення перетворюється до потрібного типу і перевіряється на допустимий діапазон, а пов’язані значення перевіряються разом (мінімальна температура менша за максимальну, поріг стабільності не більший за кількість раундів). Некоректна зміна відхиляється, а попередні значення зберігаються. Основні налаштування наведено в таблиці 3.2.
+
+Таблиця 3.2 — Налаштування IoT клієнта
+
+Ключ | Призначення | Допустимі значення
+
+server_url, device_token, kit_id | Адреса сервера, токен пристрою, номер комплекту | kit_id ≥ 1
+
+wifi_ssid, wifi_password | Параметри мережі Wi-Fi | рядки
+
+language | Мова пояснень від сервера | uk, en
+
+sample_interval_s | Інтервал вимірювання, с | 5–3600
+
+ema_alpha, hysteresis_c | Коефіцієнт згладжування, гістерезис тривоги, °C | 0,01–1; 0–10
+
+min/max_case_temperature_c | Допустимий діапазон температури, °C | −60…100, min < max
+
+buffer_capacity, aggregate_group | Ємність буфера, розмір групи агрегації | 10–5000; 1–60
+
+scan_rounds, scan_threshold | Кількість раундів сканування та поріг стабільності | 1–10, поріг ≤ раундів
+
+Налаштування змінюються трьома способами: командою set сервісної консолі (через UART на ESP32 або термінал на ПК), командою save для збереження, а також командою sync, яка завантажує із сервера план комплекту та діапазон температури, заданий адміністратором системи (лабораторна робота № 3). У виведенні налаштувань токен пристрою та пароль Wi-Fi приховуються.
+
+3.5 Перевірка роботи IoT клієнта
+
+Для перевірки створено модульні тести бізнес-логіки та налаштувань (tests/test_logic.py) і функціональні тести взаємодії емульованого пристрою з реальним серверним застосунком (tests/test_device.py). Функціональні тести перевіряють захист API токеном пристрою, синхронізацію плану, роботу без мережі з подальшим надсиланням агрегованого буфера, тривогу перегрівання та перевірку повернення з відсутнім модулем. Результат запуску командою python -m pytest -v:
+
+tests/test_device.py::test_device_token_is_required PASSED
+tests/test_device.py::test_sync_downloads_plan PASSED
+tests/test_device.py::test_offline_buffer_then_flush PASSED
+tests/test_device.py::test_overheat_turns_led_yellow PASSED
+tests/test_device.py::test_return_with_missing_module PASSED
+tests/test_logic.py::test_filter_removes_spike_and_smooths PASSED
+tests/test_logic.py::test_hysteresis_alarm PASSED
+tests/test_logic.py::test_exposure_in_degree_minutes PASSED
+tests/test_logic.py::test_stable_tags_and_plan_comparison PASSED
+tests/test_logic.py::test_led_choice PASSED
+tests/test_logic.py::test_ring_buffer_and_aggregation PASSED
+tests/test_logic.py::test_config_validation PASSED
+12 passed
+Додатково пристрій перевірено вручну із запущеним сервером через сервісну консоль. Фрагмент перевірки повернення комплекту без GPS-модуля:
+
+> take 04A1B2C4
+у кейсі: ['04A1B2C3', '04A1B2C5']
+> return
+{"local": {"missing": ["04A1B2C4"], "completeness_percent": 66.7, ...},
+ "server": {"kit_status": "incomplete", "missing_modules": ["04A1B2C4"],
+  "explanation": "У комплекті KIT-001 відсутні модулі: gps (SN-04A1B2C4). ..."}}
+Хибний сплеск датчика 90 °C після фільтрації не вплинув на результат (20,72 °C), а спроба встановити ema_alpha = 5 відхилена з повідомленням про допустимий діапазон [0,01; 1,0].
+
+4 Висновки
+
+У результаті виконання лабораторної роботи розроблено програмне забезпечення IoT клієнта кейса комплекту датчиків для мікроконтролера ESP32 мовою MicroPython. Реалізовано бізнес-логіку з математичною обробкою даних: медіанну фільтрацію та експоненційне згладжування температури, тривогу з гістерезисом, обчислення теплового навантаження, відбір стабільних NFC-міток, перевірку комплектності, кільцевий буфер з агрегацією показників для роботи без мережі.
+
+Реалізовано функції налаштування з перевіркою діапазонів і збереженням у файлі, сервісну консоль та синхронізацію налаштувань із сервером. Побудовано UML діаграми прецедентів і діяльності IoT клієнта. Роботу перевірено 12 тестами в режимі емуляції апаратної частини разом із серверним застосунком.
+
+5 Використані джерела
+
+1. MicroPython documentation : Quick reference for the ESP32. URL: https://docs.micropython.org/en/latest/esp32/quickref.html (дата звернення: 17.12.2026).
+
+2. ESP32 Series Datasheet. Espressif Systems. URL: https://www.espressif.com/en/support/documents/technical-documents (дата звернення: 17.12.2026).
+
+3. DS18B20 Programmable Resolution 1-Wire Digital Thermometer : datasheet. Analog Devices. URL: https://www.analog.com/en/products/ds18b20.html (дата звернення: 17.12.2026).
+
+4. MFRC522 Standard performance MIFARE and NTAG frontend : datasheet. NXP Semiconductors. URL: https://www.nxp.com/docs/en/data-sheet/MFRC522.pdf (дата звернення: 17.12.2026).
+
+5. Smith S. W. The Scientist and Engineer’s Guide to Digital Signal Processing. San Diego : California Technical Publishing, 1997. 626 p.
+
+6. Unified Modeling Language Specification. Version 2.5.1. Object Management Group, 2017. URL: https://www.omg.org/spec/UML/2.5.1/ (дата звернення: 17.12.2026).
+
+7. Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» / упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+
+Додаток А
+Відеозапис
+
+Відеозапис презентації результатів лабораторної роботи: {ВСТАВИТИ ПОСИЛАННЯ НА YOUTUBE}
+
+Хронологічний опис відеозапису:
+
+00:00 — Вступ, будова пристрою
+
+00:24 — Діаграми прецедентів і діяльності
+
+00:55 — Запуск пристрою, стан і налаштування
+
+01:39 — Синхронізація плану комплекту та меж температури
+
+01:58 — Сканування NFC-міток, комплектність
+
+02:41 — Вимірювання та фільтрація температури, відкидання сплеску
+
+03:46 — Функції налаштування, перевірка діапазонів
+
+05:00 — Тривога перегріву, теплове навантаження, світлодіод
+
+05:42 — Робота без мережі, буфер і пакетне надсилання
+
+06:25 — Повернення з відсутнім модулем
+
+06:59 — Автоматичні тести
+
+07:20 — Висновки
+
+Додаток Б
+Графічні матеріали
+
+[Рисунок наведено у PDF-версії звіту]
+
+Рисунок Б.1 — UML діаграма прецедентів IoT клієнта
+
+[Рисунок наведено у PDF-версії звіту]
+
+Рисунок Б.2 — UML діаграма діяльності IoT клієнта
+
+Додаток В
+Програмний код
+
+В.1 Бізнес-логіка: математична обробка даних
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/logic.py
+
+  1  """Business logic of the IoT client: processing of sensor data on the device.
+  2  
+  3  The module uses only the core language, so it runs both in MicroPython on ESP32
+  4  and in CPython (emulation mode and tests).
+  5  """
+  6  
+  7  LED_GREEN = "green"    # kit is complete, temperature is normal
+  8  LED_YELLOW = "yellow"  # kit is complete, but the case is overheated or frozen
+  9  LED_RED = "red"        # some modules are missing
+ 10  
+ 11  
+ 12  def exponential_moving_average(previous, value, alpha):
+ 13      """Smooth a noisy sensor value: s = alpha * x + (1 - alpha) * s_prev."""
+ 14      if previous is None:
+ 15          return value
+ 16      return alpha * value + (1 - alpha) * previous
+ 17  
+ 18  
+ 19  def median_of_three(window):
+ 20      """Median of the last three raw values; removes single spikes of the sensor."""
+ 21      if len(window) < 3:
+ 22          return window[-1]
+ 23      return sorted(window[-3:])[1]
+ 24  
+ 25  
+ 26  class TemperatureFilter:
+ 27      """Median filter against spikes followed by exponential smoothing."""
+ 28  
+ 29      def __init__(self, alpha):
+ 30          self.alpha = alpha
+ 31          self.window = []
+ 32          self.value = None
+ 33  
+ 34      def update(self, raw_value):
+ 35          """Process a new raw value and return the filtered temperature."""
+ 36          self.window.append(raw_value)
+ 37          if len(self.window) > 3:
+ 38              self.window.pop(0)
+ 39          self.value = exponential_moving_average(
+ 40              self.value, median_of_three(self.window), self.alpha)
+ 41          return round(self.value, 2)
+ 42  
+ 43  
+ 44  class HysteresisAlarm:
+ 45      """Temperature alarm with hysteresis, so it does not flicker near the limit."""
+ 46  
+ 47      def __init__(self, min_c, max_c, hysteresis_c):
+ 48          self.min_c = min_c
+ 49          self.max_c = max_c
+ 50          self.hysteresis_c = hysteresis_c
+ 51          self.active = False
+ 52  
+ 53      def update(self, temperature_c):
+ 54          """Turn the alarm on outside [min, max], off only inside [min + h, max - h]."""
+ 55          if temperature_c > self.max_c or temperature_c < self.min_c:
+ 56              self.active = True
+ 57          elif (self.min_c + self.hysteresis_c <= temperature_c
+ 58                <= self.max_c - self.hysteresis_c):
+ 59              self.active = False
+ 60          return self.active
+ 61  
+ 62  
+ 63  class ExposureCounter:
+ 64      """Thermal exposure: degree-minutes spent above the allowed maximum."""
+ 65  
+ 66      def __init__(self, max_c):
+ 67          self.max_c = max_c
+ 68          self.degree_minutes = 0.0
+ 69  
+ 70      def add(self, temperature_c, interval_s):
+ 71          """Add (t - max) * dt for one measurement interval if the case is overheated."""
+ 72          if temperature_c > self.max_c:
+ 73              self.degree_minutes += (temperature_c - self.max_c) * interval_s / 60
+ 74          return round(self.degree_minutes, 2)
+ 75  
+ 76  
+ 77  def stable_tags(scan_rounds, threshold):
+ 78      """NFC tags read in at least `threshold` of the scan rounds (debouncing of reads)."""
+ 79      counts = {}
+ 80      for round_uids in scan_rounds:
+ 81          for uid in set(round_uids):
+ 82              counts[uid] = counts.get(uid, 0) + 1
+ 83      return sorted(uid for uid, count in counts.items() if count >= threshold)
+ 84  
+ 85  
+ 86  def compare_with_plan(planned_uids, present_uids):
+ 87      """Missing and unknown tags and completeness in percent (same formula as the server)."""
+ 88      present = set(present_uids)
+ 89      missing = [uid for uid in planned_uids if uid not in present]
+ 90      unknown = sorted(present - set(planned_uids))
+ 91      if planned_uids:
+ 92          percent = round((len(planned_uids) - len(missing)) / len(planned_uids) * 100, 1)
+ 93      else:
+ 94          percent = 100.0
+ 95      return {"missing": missing, "unknown": unknown, "completeness_percent": percent}
+ 96  
+ 97  
+ 98  def choose_led(missing_count, alarm_active):
+ 99      """Colour of the status LED of the case."""
+100      if missing_count:
+101          return LED_RED
+102      return LED_YELLOW if alarm_active else LED_GREEN
+103  
+104  
+105  class ReadingBuffer:
+106      """Ring buffer of readings for work without network; the oldest are dropped when full."""
+107  
+108      def __init__(self, capacity):
+109          self.capacity = capacity
+110          self.items = []
+111          self.dropped = 0
+112  
+113      def push(self, reading):
+114          if len(self.items) >= self.capacity:
+115              self.items.pop(0)
+116              self.dropped += 1
+117          self.items.append(reading)
+118  
+119      def take(self, count):
+120          """Remove and return up to `count` oldest readings."""
+121          batch = self.items[:count]
+122          self.items = self.items[count:]
+123          return batch
+124  
+125      def __len__(self):
+126          return len(self.items)
+127  
+128  
+129  def aggregate(readings, group_size):
+130      """Compress readings: mean temperature and minimum module count per group."""
+131      result = []
+132      for start in range(0, len(readings), group_size):
+133          group = readings[start:start + group_size]
+134          mean_c = sum(r["temperature_c"] for r in group) / len(group)
+135          result.append({
+136              "temperature_c": round(mean_c, 2),
+137              "modules_present": min(r["modules_present"] for r in group),
+138              "recorded_at": group[-1]["recorded_at"],
+139          })
+140      return result
+В.2 Функції налаштування
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/config.py
+
+  1  """Settings of the IoT client: defaults, validation, storage in config.json."""
+  2  import json
+  3  
+  4  CONFIG_FILE = "config.json"
+  5  
+  6  DEFAULTS = {
+  7      "device_id": "case-001",
+  8      "kit_id": 1,
+  9      "server_url": "http://127.0.0.1:8000",
+ 10      "device_token": "device-dev-token",
+ 11      "wifi_ssid": "",
+ 12      "wifi_password": "",
+ 13      "language": "uk",
+ 14      "sample_interval_s": 60,
+ 15      "ema_alpha": 0.3,
+ 16      "hysteresis_c": 2.0,
+ 17      "min_case_temperature_c": -20.0,
+ 18      "max_case_temperature_c": 45.0,
+ 19      "buffer_capacity": 500,
+ 20      "aggregate_group": 5,
+ 21      "scan_rounds": 3,
+ 22      "scan_threshold": 2,
+ 23      "planned_uids": [],
+ 24  }
+ 25  
+ 26  # key -> (type, minimum, maximum); None means "no limit"
+ 27  RULES = {
+ 28      "kit_id": (int, 1, None),
+ 29      "sample_interval_s": (int, 5, 3600),
+ 30      "ema_alpha": (float, 0.01, 1.0),
+ 31      "hysteresis_c": (float, 0.0, 10.0),
+ 32      "min_case_temperature_c": (float, -60.0, 100.0),
+ 33      "max_case_temperature_c": (float, -60.0, 100.0),
+ 34      "buffer_capacity": (int, 10, 5000),
+ 35      "aggregate_group": (int, 1, 60),
+ 36      "scan_rounds": (int, 1, 10),
+ 37      "scan_threshold": (int, 1, 10),
+ 38  }
+ 39  CHOICES = {"language": ("uk", "en")}
+ 40  SECRET_KEYS = ("device_token", "wifi_password")
+ 41  
+ 42  
+ 43  class ConfigError(Exception):
+ 44      """Raised for an unknown key or a value out of the allowed range."""
+ 45  
+ 46  
+ 47  class DeviceConfig:
+ 48      """Current settings of the device with validation of every change."""
+ 49  
+ 50      def __init__(self, values=None, path=CONFIG_FILE):
+ 51          self.path = path
+ 52          self.values = dict(DEFAULTS)
+ 53          for key, value in (values or {}).items():
+ 54              self.set(key, value)
+ 55  
+ 56      @classmethod
+ 57      def load(cls, path=CONFIG_FILE):
+ 58          """Read settings from a JSON file; missing file means default settings."""
+ 59          try:
+ 60              with open(path) as file:
+ 61                  return cls(json.load(file), path)
+ 62          except OSError:
+ 63              return cls(None, path)
+ 64  
+ 65      def save(self):
+ 66          with open(self.path, "w") as file:
+ 67              json.dump(self.values, file)
+ 68  
+ 69      def get(self, key):
+ 70          return self.values[key]
+ 71  
+ 72      def set(self, key, value):
+ 73          """Change one setting after type and range checks."""
+ 74          if key not in DEFAULTS:
+ 75              raise ConfigError("unknown setting: " + key)
+ 76          if key in RULES:
+ 77              value = convert(key, value)
+ 78          elif key in CHOICES and value not in CHOICES[key]:
+ 79              raise ConfigError(key + " must be one of " + ", ".join(CHOICES[key]))
+ 80          self.update({key: value})
+ 81  
+ 82      def update(self, changes):
+ 83          """Apply already converted values together, only if the result is consistent."""
+ 84          candidate = dict(self.values)
+ 85          candidate.update(changes)
+ 86          if candidate["scan_threshold"] > candidate["scan_rounds"]:
+ 87              raise ConfigError("scan_threshold must not exceed scan_rounds")
+ 88          if candidate["min_case_temperature_c"] >= candidate["max_case_temperature_c"]:
+ 89              raise ConfigError("min_case_temperature_c must be less than max")
+ 90          self.values = candidate
+ 91  
+ 92      def apply_server_config(self, server_config):
+ 93          """Take the kit plan and the temperature range received from the server."""
+ 94          self.update({
+ 95              "planned_uids": [str(uid) for uid in server_config["planned_uids"]],
+ 96              "min_case_temperature_c": convert(
+ 97                  "min_case_temperature_c", server_config["min_case_temperature_c"]),
+ 98              "max_case_temperature_c": convert(
+ 99                  "max_case_temperature_c", server_config["max_case_temperature_c"]),
+100          })
+101  
+102      def public_view(self):
+103          """Settings for display: secrets are hidden."""
+104          return {key: ("***" if key in SECRET_KEYS and value else value)
+105                  for key, value in self.values.items()}
+106  
+107  
+108  def convert(key, value):
+109      """Convert a value (also a string typed in the console) and check its range."""
+110      value_type, minimum, maximum = RULES[key]
+111      try:
+112          value = value_type(value)
+113      except (TypeError, ValueError):
+114          raise ConfigError(key + " must be " + value_type.__name__)
+115      if minimum is not None and value < minimum or maximum is not None and value > maximum:
+116          raise ConfigError("{} must be in [{}, {}]".format(key, minimum, maximum))
+117      return value
+В.3 Робочий цикл пристрою
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/device.py
+
+  1  """IoT client of the kit case: measuring, kit scan, buffering and data exchange."""
+  2  import time
+  3  
+  4  import logic
+  5  from api_client import ServerError, ServerUnavailable
+  6  
+  7  
+  8  def utc_timestamp():
+  9      """Current UTC time in ISO 8601 (works in MicroPython, which has no datetime)."""
+ 10      year, month, day, hour, minute, second = time.gmtime()[:6]
+ 11      return "{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}Z".format(
+ 12          year, month, day, hour, minute, second)
+ 13  
+ 14  
+ 15  class CaseDevice:
+ 16      """Device logic independent of the hardware: the hardware object is injected."""
+ 17  
+ 18      def __init__(self, config, hardware, client, clock=utc_timestamp):
+ 19          self.config = config
+ 20          self.hardware = hardware
+ 21          self.client = client
+ 22          self.clock = clock
+ 23          self.buffer = logic.ReadingBuffer(config.get("buffer_capacity"))
+ 24          self.pending_return = None
+ 25          self.last_scan = None
+ 26          self.apply_settings()
+ 27  
+ 28      def apply_settings(self):
+ 29          """Rebuild the processing objects after the settings have changed."""
+ 30          get = self.config.get
+ 31          self.filter = logic.TemperatureFilter(get("ema_alpha"))
+ 32          self.alarm = logic.HysteresisAlarm(get("min_case_temperature_c"),
+ 33                                             get("max_case_temperature_c"), get("hysteresis_c"))
+ 34          self.exposure = logic.ExposureCounter(get("max_case_temperature_c"))
+ 35          self.buffer.capacity = get("buffer_capacity")
+ 36  
+ 37      def sync(self):
+ 38          """Download the kit plan and the temperature range; offline the cached ones are used."""
+ 39          if not self.hardware.is_online():
+ 40              return {"synced": False, "reason": "offline"}
+ 41          try:
+ 42              self.config.apply_server_config(self.client.fetch_config())
+ 43          except ServerUnavailable as error:
+ 44              return {"synced": False, "reason": str(error)}
+ 45          self.config.save()
+ 46          self.apply_settings()
+ 47          return {"synced": True, "planned_uids": self.config.get("planned_uids"),
+ 48                  "range_c": [self.config.get("min_case_temperature_c"),
+ 49                              self.config.get("max_case_temperature_c")]}
+ 50  
+ 51      def measure(self):
+ 52          """One measurement cycle: filter, alarm, exposure, buffer, status LED."""
+ 53          raw_c = self.hardware.read_temperature()
+ 54          temperature_c = self.filter.update(raw_c)
+ 55          alarm = self.alarm.update(temperature_c)
+ 56          exposure = self.exposure.add(temperature_c, self.config.get("sample_interval_s"))
+ 57          modules_present = len(self.hardware.read_tags())
+ 58          self.buffer.push({"temperature_c": temperature_c,
+ 59                            "modules_present": modules_present,
+ 60                            "recorded_at": self.clock()})
+ 61          self.update_led(alarm)
+ 62          return {"raw_c": raw_c, "filtered_c": temperature_c, "alarm": alarm,
+ 63                  "exposure_degree_minutes": exposure, "buffered": len(self.buffer)}
+ 64  
+ 65      def scan(self):
+ 66          """Several reading rounds of NFC tags; only stable tags are counted."""
+ 67          rounds = [self.hardware.read_tags() for _ in range(self.config.get("scan_rounds"))]
+ 68          present = logic.stable_tags(rounds, self.config.get("scan_threshold"))
+ 69          result = logic.compare_with_plan(self.config.get("planned_uids"), present)
+ 70          result["present"] = present
+ 71          self.last_scan = result
+ 72          self.update_led(self.alarm.active)
+ 73          return result
+ 74  
+ 75      def report_return(self):
+ 76          """Return check: local result at once, server result when the network is up."""
+ 77          local = self.scan()
+ 78          temperature_c = self.filter.value if self.filter.value is not None \
+ 79              else self.hardware.read_temperature()
+ 80          self.pending_return = (local["present"], round(temperature_c, 2))
+ 81          return {"local": local, "server": self.send_pending_return()}
+ 82  
+ 83      def flush(self):
+ 84          """Send buffered readings (aggregated) and a pending return check."""
+ 85          if not self.hardware.is_online():
+ 86              return {"sent": 0, "buffered": len(self.buffer), "reason": "offline"}
+ 87          batch = self.buffer.take(len(self.buffer))
+ 88          readings = logic.aggregate(batch, self.config.get("aggregate_group"))
+ 89          sent = 0
+ 90          try:
+ 91              if readings:
+ 92                  sent = self.client.upload_readings(readings)["accepted"]
+ 93          except ServerUnavailable as error:
+ 94              self.buffer.items = batch + self.buffer.items
+ 95              return {"sent": 0, "buffered": len(self.buffer), "reason": str(error)}
+ 96          return {"sent": sent, "from_raw": len(batch), "buffered": len(self.buffer),
+ 97                  "return": self.send_pending_return()}
+ 98  
+ 99      def send_pending_return(self):
+100          """Send the stored return check; it stays pending while the server is unreachable."""
+101          if self.pending_return is None:
+102              return None
+103          if not self.hardware.is_online():
+104              return {"pending": True, "reason": "offline"}
+105          uids, temperature_c = self.pending_return
+106          try:
+107              result = self.client.report_return(uids, temperature_c)
+108          except ServerUnavailable as error:
+109              return {"pending": True, "reason": str(error)}
+110          except ServerError as error:
+111              result = {"error": error.status, "detail": error.detail}
+112          self.pending_return = None
+113          return result
+114  
+115      def update_led(self, alarm):
+116          missing = len(self.last_scan["missing"]) if self.last_scan else 0
+117          self.hardware.set_led(logic.choose_led(missing, alarm))
+118  
+119      def status(self):
+120          return {"device_id": self.config.get("device_id"), "kit_id": self.config.get("kit_id"),
+121                  "online": self.hardware.is_online(), "led": self.hardware.led,
+122                  "temperature_c": self.filter.value, "alarm": self.alarm.active,
+123                  "exposure_degree_minutes": round(self.exposure.degree_minutes, 2),
+124                  "buffered": len(self.buffer), "dropped": self.buffer.dropped,
+125                  "pending_return": self.pending_return is not None}
+В.4 Клієнт API сервера
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/api_client.py
+
+  1  """HTTP/JSON client of the server API for the IoT device."""
+  2  import json
+  3  
+  4  try:  # MicroPython on ESP32
+  5      import urequests as _http
+  6  except ImportError:  # CPython: emulation mode
+  7      _http = None
+  8      import urllib.error
+  9      import urllib.request
+ 10  
+ 11  
+ 12  class ServerUnavailable(Exception):
+ 13      """No connection to the server: the device keeps working offline."""
+ 14  
+ 15  
+ 16  class ServerError(Exception):
+ 17      """The server rejected the request (HTTP 4xx/5xx)."""
+ 18  
+ 19      def __init__(self, status, detail):
+ 20          super().__init__("HTTP {}: {}".format(status, detail))
+ 21          self.status = status
+ 22          self.detail = detail
+ 23  
+ 24  
+ 25  def urllib_transport(method, url, body, headers):
+ 26      """Send a request with the standard library; returns (status, parsed JSON)."""
+ 27      data = json.dumps(body).encode() if body is not None else None
+ 28      request = urllib.request.Request(url, data=data, method=method, headers=headers)
+ 29      try:
+ 30          with urllib.request.urlopen(request, timeout=5) as response:
+ 31              return response.status, json.loads(response.read() or b"null")
+ 32      except urllib.error.HTTPError as error:
+ 33          return error.code, json.loads(error.read() or b"null")
+ 34      except (urllib.error.URLError, OSError) as error:
+ 35          raise ServerUnavailable(str(error))
+ 36  
+ 37  
+ 38  def urequests_transport(method, url, body, headers):
+ 39      """Send a request with urequests on the microcontroller."""
+ 40      try:
+ 41          response = _http.request(method, url, json=body, headers=headers)
+ 42      except OSError as error:
+ 43          raise ServerUnavailable(str(error))
+ 44      try:
+ 45          return response.status_code, response.json()
+ 46      finally:
+ 47          response.close()
+ 48  
+ 49  
+ 50  class ServerClient:
+ 51      """Calls of the /api/iot endpoints with the device token."""
+ 52  
+ 53      def __init__(self, config, transport=None):
+ 54          self.config = config
+ 55          self.transport = transport or (urequests_transport if _http else urllib_transport)
+ 56  
+ 57      def _call(self, method, path, body=None):
+ 58          headers = {"Content-Type": "application/json",
+ 59                     "X-Device-Token": self.config.get("device_token"),
+ 60                     "Accept-Language": self.config.get("language")}
+ 61          url = self.config.get("server_url").rstrip("/") + path
+ 62          status, payload = self.transport(method, url, body, headers)
+ 63          if status >= 400:
+ 64              detail = payload.get("detail") if isinstance(payload, dict) else payload
+ 65              raise ServerError(status, detail)
+ 66          return payload
+ 67  
+ 68      def kit_path(self, suffix):
+ 69          return "/api/iot/kits/{}/{}".format(self.config.get("kit_id"), suffix)
+ 70  
+ 71      def fetch_config(self):
+ 72          return self._call("GET", self.kit_path("config"))
+ 73  
+ 74      def upload_readings(self, readings):
+ 75          return self._call("POST", self.kit_path("readings"), {"readings": readings})
+ 76  
+ 77      def report_return(self, scanned_uids, case_temperature_c):
+ 78          return self._call("POST", self.kit_path("return"), {
+ 79              "scanned_uids": scanned_uids, "case_temperature_c": case_temperature_c})
+В.5 Сервісна консоль
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/main.py
+
+  1  """Entry point of the IoT client: service console of the case (UART on ESP32, terminal on PC).
+  2  
+  3  On ESP32 with MicroPython the real hardware layer is used, on a PC — the emulated one.
+  4  """
+  5  import json
+  6  import sys
+  7  
+  8  from api_client import ServerClient, ServerError, ServerUnavailable
+  9  from config import ConfigError, DeviceConfig
+ 10  from device import CaseDevice
+ 11  
+ 12  HELP = """Команди:
+ 13    status                 стан пристрою
+ 14    config                 поточні налаштування
+ 15    set <ключ> <значення>  змінити налаштування (перевіряється діапазон)
+ 16    save                   зберегти налаштування у config.json
+ 17    sync                   отримати з сервера план комплекту та межі температури
+ 18    measure [n]            n циклів вимірювання температури
+ 19    scan                   зчитати NFC-мітки і порівняти з планом
+ 20    return                 перевірка повернення комплекту (локально + на сервері)
+ 21    flush                  надіслати буфер показників на сервер
+ 22  Лише в режимі емуляції:
+ 23    temp <°C>              задати температуру в кейсі
+ 24    spike <°C>             один хибний сплеск датчика
+ 25    put <uid> / take <uid> покласти / вийняти модуль з міткою
+ 26    online / offline       увімкнути / вимкнути мережу
+ 27    quit                   вихід"""
+ 28  
+ 29  
+ 30  def create_hardware(config):
+ 31      """Real hardware on the microcontroller, emulation on a PC."""
+ 32      if sys.implementation.name == "micropython":
+ 33          from hal_esp32 import Esp32Hardware
+ 34          return Esp32Hardware(config.get("wifi_ssid"), config.get("wifi_password"))
+ 35      from hal_sim import SimulatedHardware
+ 36      return SimulatedHardware()
+ 37  
+ 38  
+ 39  def show(value):
+ 40      print(json.dumps(value, ensure_ascii=False, indent=1))
+ 41  
+ 42  
+ 43  def execute(device, command, args):
+ 44      """Run one console command; returns False to stop the console."""
+ 45      hardware = device.hardware
+ 46      if command == "quit":
+ 47          return False
+ 48      if command == "help":
+ 49          print(HELP)
+ 50      elif command == "status":
+ 51          show(device.status())
+ 52      elif command == "config":
+ 53          show(device.config.public_view())
+ 54      elif command == "set" and len(args) == 2:
+ 55          device.config.set(args[0], args[1])
+ 56          device.apply_settings()
+ 57          show({args[0]: device.config.get(args[0])})
+ 58      elif command == "save":
+ 59          device.config.save()
+ 60          print("saved")
+ 61      elif command == "sync":
+ 62          show(device.sync())
+ 63      elif command == "measure":
+ 64          for _ in range(int(args[0]) if args else 1):
+ 65              show(device.measure())
+ 66      elif command == "scan":
+ 67          show(device.scan())
+ 68      elif command == "return":
+ 69          show(device.report_return())
+ 70      elif command == "flush":
+ 71          show(device.flush())
+ 72      elif command == "temp" and args and hasattr(hardware, "tags"):
+ 73          hardware.temperature_c = float(args[0])
+ 74      elif command == "spike" and args and hasattr(hardware, "tags"):
+ 75          hardware.next_spike_c = float(args[0])
+ 76      elif command in ("put", "take") and args and hasattr(hardware, "tags"):
+ 77          (hardware.tags.add if command == "put" else hardware.tags.discard)(args[0])
+ 78          print("у кейсі:", sorted(hardware.tags))
+ 79      elif command in ("online", "offline") and hasattr(hardware, "tags"):
+ 80          hardware.online = command == "online"
+ 81      else:
+ 82          print("невідома команда, введіть help")
+ 83      return True
+ 84  
+ 85  
+ 86  def main():
+ 87      config = DeviceConfig.load()
+ 88      device = CaseDevice(config, create_hardware(config), ServerClient(config))
+ 89      print("FieldKit Return — IoT-клієнт кейса", config.get("device_id"), "| help — команди")
+ 90      running = True
+ 91      while running:
+ 92          try:
+ 93              parts = input("> ").split()
+ 94          except EOFError:
+ 95              break
+ 96          if not parts:
+ 97              continue
+ 98          try:
+ 99              running = execute(device, parts[0], parts[1:])
+100          except (ConfigError, ServerError, ServerUnavailable, ValueError) as error:
+101              print("помилка:", error)
+102  
+103  
+104  if __name__ == "__main__":
+105      main()
+В.6 Апаратний рівень ESP32
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/hal_esp32.py
+
+  1  """Hardware layer for ESP32 with MicroPython (not tested on a physical board).
+  2  
+  3  Connection: DS18B20 temperature sensor on GPIO4, MFRC522 NFC reader on SPI
+  4  (SCK 18, MOSI 23, MISO 19, CS 5, RST 22), RGB status LED on GPIO 25/26/27.
+  5  The MFRC522 driver (mfrc522.py) is a third-party file copied to the board.
+  6  """
+  7  import time
+  8  
+  9  import ds18x20
+ 10  import network
+ 11  import onewire
+ 12  from machine import SPI, Pin
+ 13  from mfrc522 import MFRC522
+ 14  
+ 15  LED_PINS = {"red": 25, "green": 26, "yellow": 27}
+ 16  
+ 17  
+ 18  class Esp32Hardware:
+ 19      def __init__(self, ssid, password):
+ 20          self.wlan = network.WLAN(network.STA_IF)
+ 21          self.wlan.active(True)
+ 22          if ssid:
+ 23              self.wlan.connect(ssid, password)
+ 24          self.sensor = ds18x20.DS18X20(onewire.OneWire(Pin(4)))
+ 25          self.rom = self.sensor.scan()[0]
+ 26          spi = SPI(2, baudrate=1000000, sck=Pin(18), mosi=Pin(23), miso=Pin(19))
+ 27          self.reader = MFRC522(spi=spi, gpioRst=22, gpioCs=5)
+ 28          self.leds = {name: Pin(pin, Pin.OUT) for name, pin in LED_PINS.items()}
+ 29          self.led = "off"
+ 30  
+ 31      def read_temperature(self):
+ 32          self.sensor.convert_temp()
+ 33          time.sleep_ms(750)  # conversion time of DS18B20 at 12-bit resolution
+ 34          return self.sensor.read_temp(self.rom)
+ 35  
+ 36      def read_tags(self):
+ 37          """One round: read tags one by one with anticollision, then halt each of them."""
+ 38          uids = []
+ 39          for _ in range(20):
+ 40              status, _tag_type = self.reader.request(self.reader.REQIDL)
+ 41              if status != self.reader.OK:
+ 42                  break
+ 43              status, raw_uid = self.reader.anticoll()
+ 44              if status != self.reader.OK:
+ 45                  break
+ 46              uids.append("".join("{:02X}".format(b) for b in raw_uid[:4]))
+ 47              self.reader.select_tag(raw_uid)
+ 48              self.reader.halt()
+ 49          return sorted(set(uids))
+ 50  
+ 51      def set_led(self, colour):
+ 52          for name, pin in self.leds.items():
+ 53              pin.value(1 if name == colour else 0)
+ 54          self.led = colour
+ 55  
+ 56      def is_online(self):
+ 57          return self.wlan.isconnected()
+В.7 Емуляція апаратного рівня
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/hal_sim.py
+
+  1  """Emulated hardware of the case for running the IoT client on a PC."""
+  2  import random
+  3  
+  4  
+  5  class SimulatedHardware:
+  6      """Temperature sensor, NFC reader, status LED and Wi-Fi state of the case."""
+  7  
+  8      def __init__(self, seed=1):
+  9          self.random = random.Random(seed)
+ 10          self.temperature_c = 21.0
+ 11          self.noise_c = 0.3
+ 12          self.next_spike_c = None
+ 13          self.tags = set()
+ 14          self.read_probability = 0.85  # a tag is sometimes not read in one round
+ 15          self.online = True
+ 16          self.led = "off"
+ 17  
+ 18      def read_temperature(self):
+ 19          """Current temperature with sensor noise; a planned spike is returned once."""
+ 20          if self.next_spike_c is not None:
+ 21              value, self.next_spike_c = self.next_spike_c, None
+ 22              return value
+ 23          return round(self.temperature_c + self.random.uniform(-self.noise_c, self.noise_c), 2)
+ 24  
+ 25      def read_tags(self):
+ 26          """One round of the NFC reader: each tag in the case is read with some probability."""
+ 27          return sorted(uid for uid in self.tags if self.random.random() < self.read_probability)
+ 28  
+ 29      def set_led(self, colour):
+ 30          self.led = colour
+ 31  
+ 32      def is_online(self):
+ 33          return self.online
+В.8 API сервера для IoT клієнта
+
+GitHub репозиторій: https://github.com/nikita-pshenychnyi/ark-pzpi-24-1-pshenychnyi-nikita/blob/main/Lab4/ark-pzpi-24-1-pshenychnyi-nikita-lab4/server_api/iot.py
+
+  1  """API for the IoT client of the kit case (Lab 4): configuration, readings, return check."""
+  2  import os
+  3  import secrets
+  4  from datetime import datetime
+  5  
+  6  from fastapi import APIRouter, Depends, Header, HTTPException, status
+  7  from pydantic import BaseModel, Field
+  8  from sqlalchemy import select
+  9  from sqlalchemy.orm import Session
+ 10  
+ 11  from . import i18n, schemas
+ 12  from .crud import EntityNotFoundError, Repository
+ 13  from .database import get_db
+ 14  from .models import Checkout, Kit, SensorReading, utc_now
+ 15  from .services import inventory
+ 16  from .services.settings import temperature_range
+ 17  
+ 18  
+ 19  def require_device(x_device_token: str | None = Header(default=None)) -> None:
+ 20      """Allow the request only with the device token (constant-time check)."""
+ 21      expected = os.getenv("FIELDKIT_DEVICE_TOKEN", "device-dev-token")
+ 22      if not x_device_token or not secrets.compare_digest(x_device_token, expected):
+ 23          raise HTTPException(status.HTTP_403_FORBIDDEN, "device token is required")
+ 24  
+ 25  
+ 26  router = APIRouter(prefix="/api/iot", tags=["iot client"],
+ 27                     dependencies=[Depends(require_device)])
+ 28  
+ 29  
+ 30  class DeviceReading(BaseModel):
+ 31      temperature_c: float = Field(ge=-60, le=100)
+ 32      modules_present: int = Field(ge=0)
+ 33      recorded_at: datetime | None = None  # time of the measurement kept in the device buffer
+ 34  
+ 35  
+ 36  class ReadingBatch(BaseModel):
+ 37      readings: list[DeviceReading] = Field(min_length=1, max_length=500)
+ 38  
+ 39  
+ 40  def get_kit(db: Session, kit_id: int) -> Kit:
+ 41      """Kit by id or HTTP 404."""
+ 42      try:
+ 43          return Repository(Kit).get(db, kit_id)
+ 44      except EntityNotFoundError as error:
+ 45          raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+ 46  
+ 47  
+ 48  @router.get("/kits/{kit_id}/config")
+ 49  def kit_config(kit_id: int, db: Session = Depends(get_db)):
+ 50      """Data the device needs to work offline: kit plan and allowed temperature range."""
+ 51      kit = get_kit(db, kit_id)
+ 52      min_c, max_c = temperature_range(db)
+ 53      return {
+ 54          "kit_id": kit.id,
+ 55          "kit_code": kit.code,
+ 56          "planned_uids": [m.nfc_uid for m in kit.modules if m.status != inventory.MODULE_LOST],
+ 57          "min_case_temperature_c": min_c,
+ 58          "max_case_temperature_c": max_c,
+ 59          "server_time": utc_now().isoformat(),
+ 60      }
+ 61  
+ 62  
+ 63  @router.post("/kits/{kit_id}/readings", status_code=status.HTTP_201_CREATED)
+ 64  def upload_readings(kit_id: int, batch: ReadingBatch, db: Session = Depends(get_db)):
+ 65      """Store a batch of readings collected by the device (also those buffered offline)."""
+ 66      get_kit(db, kit_id)
+ 67      for reading in batch.readings:
+ 68          db.add(SensorReading(kit_id=kit_id, temperature_c=reading.temperature_c,
+ 69                               modules_present=reading.modules_present,
+ 70                               recorded_at=reading.recorded_at or utc_now()))
+ 71      db.commit()
+ 72      return {"accepted": len(batch.readings)}
+ 73  
+ 74  
+ 75  @router.post("/kits/{kit_id}/return", response_model=schemas.ReturnResult)
+ 76  def return_kit(kit_id: int, data: schemas.ReturnRequest, db: Session = Depends(get_db),
+ 77                 accept_language: str | None = Header(default=None)):
+ 78      """Return check started by the device: finds the open checkout of the kit."""
+ 79      get_kit(db, kit_id)
+ 80      checkout = db.scalars(select(Checkout).where(Checkout.kit_id == kit_id,
+ 81                                                   Checkout.returned_at.is_(None))).first()
+ 82      if checkout is None:
+ 83          raise HTTPException(status.HTTP_409_CONFLICT, f"kit id={kit_id} is not issued")
+ 84      locale = i18n.pick_locale(accept_language)
+ 85      try:
+ 86          return inventory.return_kit(db, checkout.id, data.scanned_uids,
+ 87                                      data.case_temperature_c, locale)
+ 88      except inventory.BusinessRuleError as error:
+ 89          raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error

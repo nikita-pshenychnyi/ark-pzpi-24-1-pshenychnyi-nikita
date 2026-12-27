@@ -1,0 +1,7 @@
+.env
+pgdata/
+certs/
+backups/
+logs/
+pw.tmp
+__pycache__/
